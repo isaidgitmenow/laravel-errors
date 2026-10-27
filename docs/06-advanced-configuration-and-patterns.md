@@ -352,20 +352,20 @@ Because this package relies heavily on PHP 8 Attributes, it uses PHP's Reflectio
 
 To guarantee zero performance impact in production, the `ExceptionInspector` utilizes an **in-memory static cache** per-request. Once an exception class is reflected, its attributes are cached. If the same exception is thrown again during the lifecycle of the request, the reflection is skipped and the cached attributes are used instantly.
 
-### Automatic Octane Compatibility
+### Automatic Octane & Worker Compatibility
 
-Under **Laravel Octane** (Swoole or RoadRunner), the application stays bootstrapped in memory across many requests. Without intervention, the static reflection cache and dynamic pass-through list would grow indefinitely — a classic memory leak.
+Under **Laravel Octane** (Swoole or RoadRunner) and long-running queue workers, the application stays bootstrapped in memory across many requests or jobs.
 
-This package automatically handles this for you. The `ErrorsServiceProvider` registers a listener on `\Laravel\Octane\Events\RequestTerminated` that flushes the cache and state at the end of every request:
+The package automatically cleans up per unit of work. The `ErrorsServiceProvider` registers listeners on `\Laravel\Octane\Events\RequestTerminated` (if Octane is installed) as well as queue worker events (`JobProcessed`, `JobExceptionOccurred`) to flush caches and memoized state:
 
 ```php
-// This happens automatically — no configuration required.
-// The event listener is only registered when laravel/octane is installed.
+// This happens automatically on request and job boundaries:
 ExceptionInspector::flushCache();
-ErrorManager::flushPassThrough();
+ErrorIdentity::flush();
+app(AttributedExceptionMapper::class)->flush();
 ```
 
-There is nothing you need to do. If you install `laravel/octane`, the cache flush is wired up for you. If Octane is not installed, zero overhead is added.
+There is nothing you need to do. If you install `laravel/octane`, the cleanup is wired up for you automatically.
 
 ### Manual Cache Flushing (Tests)
 In typical Laravel requests, the static cache is naturally destroyed at the end of the request. However, during continuous PHPUnit / Pest tests, state can bleed between tests if the same exception class is used in multiple tests.
@@ -501,41 +501,36 @@ class FinancialRoutingReporter implements ErrorReporterInterface
 }
 ```
 
-### 4. Interactive Inertia "Action Modal"
-Because the package uses `InertiaRenderer` configured to return props, you can use the `#[WithContext]` data not just for backend logging, but to **drive frontend UI**.
+### 4. Structured Inertia Error Handling
+Because `InertiaRenderer` renders dedicated error components with structured props (`status`, `message`, `code`, `error_id`), you can build responsive, application-level error UI.
 
-If an exception is thrown because a user's subscription expired, you can attach a checkout URL to the context. The Inertia frontend catches it and automatically shows a "Pay Now" modal!
+If an exception is thrown because a user's subscription expired:
 
 ```php
 #[HttpCode(402)] // Payment Required
-#[TranslatedMessage('Your subscription has expired.')]
-class SubscriptionExpiredException extends Exception
-{
-    #[WithContext]
-    public function frontendPayload(): array
-    {
-        return [
-            // This is sanitized from backend logs but exposed to Inertia!
-            'show_payment_modal' => true,
-            'checkout_url' => route('billing.checkout'),
-        ];
-    }
-}
+#[ErrorCode('SUBSCRIPTION_EXPIRED')]
+#[TranslatedMessage('Your subscription has expired. Please renew to continue.')]
+class SubscriptionExpiredException extends Exception {}
 ```
-In your Vue/React layout:
+
+In your Inertia error component (`ErrorPage.vue`):
 ```vue
 <script setup>
-import { usePage } from '@inertiajs/vue3'
-import { computed } from 'vue'
-
-const error = computed(() => usePage().props.error)
+defineProps({
+  status: Number,
+  message: String,
+  code: String,
+  error_id: String,
+})
 </script>
 
 <template>
-  <PaymentModal 
-    v-if="error?.status === 402 && error?.context?.show_payment_modal" 
-    :url="error.context.checkout_url" 
-  />
+  <div class="error-modal" v-if="status === 402 && code === 'SUBSCRIPTION_EXPIRED'">
+    <h2>Subscription Expired</h2>
+    <p>{{ message }}</p>
+    <a href="/billing/checkout" class="btn btn-primary">Renew Now</a>
+    <small>Error reference: {{ error_id }}</small>
+  </div>
 </template>
 ```
 

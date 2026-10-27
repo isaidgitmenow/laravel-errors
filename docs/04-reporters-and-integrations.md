@@ -5,7 +5,7 @@
 Reporters determine how errors are logged or sent to external trackers (like Sentry or Flare). The pipeline loops through these sequentially.
 
 - **`LogReporter`**:
-  Uses Laravel's core `Log` facade. It respects the `#[ReportTo]` attribute to route the error to specific channels (e.g., slack, single, daily). If not specified, it falls back to the default logger.
+  Uses Laravel's core `Log` facade to route errors to specific channels defined by `#[ReportTo]`. In v2.0+, `LogReporter` is not in the default reporters list because Laravel's native logger is already automatically enriched via `context()` in `ErrorHandler::handle()`. Add `LogReporter` to `config('errors.reporters')` when using channel-specific routing via `#[ReportTo]`.
 - **`DebugbarReporter`**:
   Integrates with `barryvdh/laravel-debugbar`. It forces exceptions marked with `#[DontReport]` to still appear in the Debugbar's 'Exceptions' tab locally. It also dumps the sanitized `#[WithContext]` data directly into the 'Messages' tab.
 - **`XdebugReporter`**:
@@ -13,7 +13,7 @@ Reporters determine how errors are logged or sent to external trackers (like Sen
 - **`RateLimitedReporter`**:
   A dynamic proxy wrapper. The `ErrorManager` automatically wraps any reporter with this class if the exception carries the `#[RateLimit]` attribute. It uses Laravel's `RateLimiter` facade to suppress duplicate logs within the specified interval, saving API quota for Sentry/Flare.
 - **`AuditReporter`**:
-  Detects exceptions decorated with `#[Audit]` and dispatches them to configured `AuditSink` implementations. Useful for immutable, long-term compliance logs.
+  Detects exceptions decorated with `#[Audit]` and dispatches them to configured `AuditSink` implementations (database or log channels). When `errors.audit.enabled` is `true`, `AuditReporter` is automatically injected into the pipeline by `ErrorsServiceProvider` without requiring manual entry in `errors.reporters`.
 
 ---
 
@@ -364,5 +364,55 @@ In this example:
 
 ---
 
+
+---
+
+## 🏛️ Immutable Compliance Audit Trail (`#[Audit]`)
+
+For high-compliance environments (e.g., financial transactions, healthcare, security events), errors cannot simply be rotated out with daily log files.
+
+The package provides dedicated audit logging via the `#[Audit]` attribute and `AuditReporter`.
+
+### Configuration
+
+Enable auditing in `config/errors.php`:
+
+```php
+'audit' => [
+    'enabled'     => true,
+    'sink'        => 'database',     // 'database' or 'log_channel'
+    'table'       => 'error_audit',  // migration provided: create_error_audit_log_table
+    'log_channel' => 'audit',
+    'sinks'       => [],             // optional multi-sink: ['database', 'log_channel']
+],
+```
+
+Run the package migrations:
+```bash
+php artisan migrate
+```
+
+When `errors.audit.enabled` is `true`, the `AuditReporter` is automatically added to the reporter pipeline at boot.
+
+### Decorating with `#[Audit]`
+
+```php
+use Isaidgitmenow\LaravelErrors\Attributes\Audit;
+use Isaidgitmenow\LaravelErrors\Attributes\WithContext;
+
+#[Audit(retention: '7 years', category: 'billing')]
+#[WithContext(['userId', 'transactionAmount'])]
+class FraudDetectedException extends \Exception {}
+```
+
+When thrown, the `AuditReporter` persists an `AuditRecord` containing:
+- Unique ULID `error_id`
+- Timestamp and environment
+- Exception class and message
+- Retention policy string (`7 years`) and category (`billing`)
+- Sanitized `#[WithContext]` payload
+- Request URL, IP address, and authenticated user ID (if available)
+
+Even if the exception is decorated with `#[DontReport]`, the `AuditReporter` (which implements `ReportsIgnoredExceptions`) still executes, guaranteeing that compliance records are never lost.
 
 ---

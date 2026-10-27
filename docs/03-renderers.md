@@ -14,7 +14,7 @@ The package uses a Strategy Pipeline to automatically identify the request type 
 
 ### ⚛️ Inertia.js (Vue/React/Svelte)
 - **`InertiaDetector`**: Matches requests carrying the `X-Inertia` header. Implements `InteractiveContextDetector`, which tells the `ErrorManager` to keep control even in debug mode (instead of yielding to Ignition).
-- **`InertiaRenderer`**: Depending on your `inertia_mode` config, it either shares the error globally as an Inertia `prop` and redirects back, or natively renders a dedicated Error Component via `Inertia::render()`. This allows your SPA to handle the error natively without crashing.
+- **`InertiaRenderer`**: Depending on your `inertia_mode` config (`page` by default, or `flash`), it either renders a dedicated error component via `Inertia::render()` or redirects back with error data in session flash via `back()->with('error', $payload)`.
 
 ### 🔌 API Requests
 - **`ApiDetector`**: Matches requests calling `wantsJson()` or paths matching `api/*`.
@@ -22,7 +22,7 @@ The package uses a Strategy Pipeline to automatically identify the request type 
 
 ### 🌐 Standard Web Requests
 - **`WebDetector`**: The fallback detector that always returns `true` if no other context matched.
-- **`WebRenderer`**: Defers rendering back to Laravel (returning `null`), which natively renders the standard Blade error pages (e.g., `resources/views/errors/500.blade.php`).
+- **`WebRenderer`**: Resolves views in priority order: first `errors.{$status}` (application published views), then `errors::{$status}` (Laravel standard error views), then `laravel-errors::error` (packaged template). If none exist, returns `null` to let Laravel handle it natively.
 
 ---
 
@@ -31,7 +31,11 @@ The package uses a Strategy Pipeline to automatically identify the request type 
 
 ## 🌐 Web Renderer Example
 
-By default, the `WebRenderer` returns `null`, intentionally yielding control back to Laravel's core rendering engine. This means you can use Laravel's standard Blade error views seamlessly with the `#[HttpCode]` attribute.
+The `WebRenderer` resolves Blade templates using an orderly fallback chain:
+1. **Application views**: `resources/views/errors/{status}.blade.php` (e.g. `errors.404`)
+2. **Laravel vendor views**: `errors::{status}` (registered by Laravel's error view paths)
+3. **Package fallback view**: `laravel-errors::error` (shipped with the package)
+4. **Laravel core fallback**: returns `null` if none exist, allowing Laravel's native handler to render its default page.
 
 For example, if you define a custom exception with a 404 HTTP code:
 
@@ -42,7 +46,7 @@ use Isaidgitmenow\LaravelErrors\Attributes\HttpCode;
 class ProductNotFoundException extends \Exception {}
 ```
 
-When this exception is thrown in a standard web request, the package detects the `Web` context, reads the `#[HttpCode(404)]` attribute, and automatically tells Laravel to render the view located at `resources/views/errors/404.blade.php`.
+When this exception is thrown in a standard web request, the package detects the `Web` context, reads the `#[HttpCode(404)]` attribute, and automatically resolves `resources/views/errors/404.blade.php` with payload data (`status`, `message`, `code`, `error_id`, and sanitized context in debug mode):
 
 You just need to create the Blade file:
 
@@ -244,68 +248,86 @@ public function boot()
 
 ## ⚛️ Inertia.js Renderer Example
 
-Inertia.js applications (Vue, React, Svelte) expect a specific JSON payload to update their client-side router. A raw Laravel 500 HTML error page will break an Inertia request and force a hard reload or show a blank modal.
+Inertia.js applications (Vue, React, Svelte) expect a specific JSON payload or page response to update their client-side router. A raw Laravel 500 HTML error page will break an Inertia request and force a hard reload or show a blank screen.
 
-The `InertiaDetector` catches requests containing the `X-Inertia` header. The `InertiaRenderer` then handles the exception using one of two configurable modes in `config/errors.php`: `'props'` (default) or `'redirect'`.
+The `InertiaDetector` catches requests containing the `X-Inertia` header. The `InertiaRenderer` then handles the exception using the configured `inertia_mode` in `config/errors.php`:
 
-### Mode 1: Props (Default)
+### Mode 1: `page` (Default)
 
-In this mode, the renderer catches the exception, shares the error globally using `Inertia::share()`, and redirects the user back to the same page (`back()->withInput()`). This allows you to show an inline error without losing the user's form data.
-
-*(Note: If the route lacks session middleware—such as in a stateless API context—the renderer will safely return a clean RedirectResponse rather than crashing.)*
+In this mode, when an exception occurs, the renderer executes `Inertia::render($component, $payload)` and sets the HTTP status code (e.g., 404, 403, 500). This renders your dedicated frontend error page inside the Inertia SPA lifecycle without tearing down client state.
 
 ```php
 // config/errors.php
-'inertia_mode' => 'props',
+'inertia_mode'            => 'page',
+'inertia_error_component' => 'ErrorPage', // Vue / React / Svelte component name
 ```
 
-If you throw an exception:
-```php
-use Isaidgitmenow\LaravelErrors\Attributes\TranslatedMessage;
-
-throw new #[TranslatedMessage('cart.item_out_of_stock')] \Exception();
-```
-
-You can then catch this globally in your Vue/React layout by reading the shared `error` prop:
+The error component receives the payload as props:
+- `status` (int)
+- `message` (string, public or translated message)
+- `code` (string, error code or fallback `HTTP_{status}`)
+- `error_id` (string, ULID for tracking)
 
 ```vue
-<!-- Layout.vue -->
-<template>
-  <div v-if="$page.props.error" class="bg-red-500 text-white p-4">
-    {{ $page.props.error.status }} - {{ $page.props.error.message }}
-  </div>
-  <slot />
-</template>
-```
-
-### Mode 2: Redirect to Error Page
-
-If you prefer to completely redirect the user to a dedicated Error component (like an isolated 500 or 404 page in your frontend), change the mode to `redirect`.
-
-```php
-// config/errors.php
-'inertia_mode' => 'redirect',
-'inertia_error_component' => 'ErrorPage', // The name of your Vue/React component
-```
-
-Now, when an exception is thrown, the package executes `Inertia::render('ErrorPage')` and passes the `status` and `message` as props to that component.
-
-```vue
-<!-- Pages/ErrorPage.vue -->
+<!-- resources/js/Pages/ErrorPage.vue -->
 <script setup>
 defineProps({
   status: Number,
   message: String,
+  code: String,
+  error_id: String,
 })
 </script>
 
 <template>
   <div class="error-container">
-    <h1>Error {{ status }}</h1>
+    <h1>Error {{ status }} ({{ code }})</h1>
     <p>{{ message }}</p>
+    <small v-if="error_id">Reference: {{ error_id }}</small>
   </div>
 </template>
 ```
+
+> **Note:** `'redirect'` is also accepted as a backwards-compatible alias for `'page'`.
+
+### Mode 2: `flash` (Redirect Back with Flash Data)
+
+In this mode, the renderer redirects back with a standard 302 redirect (`back()->with('error', $payload)`), preserving the user's form inputs:
+
+```php
+// config/errors.php
+'inertia_mode' => 'flash',
+```
+
+The error payload is placed into session flash under the `'error'` key. In your Inertia middleware (`HandleInertiaRequests`), if you share session flash data:
+
+```php
+// app/Http/Middleware/HandleInertiaRequests.php
+public function share(Request $request): array
+{
+    return [
+        ...parent::share($request),
+        'flash' => [
+            'error' => fn () => $request->session()->get('error'),
+        ],
+    ];
+}
+```
+
+You can then display an inline notification or toast in your layout without leaving the current view:
+
+```vue
+<!-- Layout.vue -->
+<template>
+  <div v-if="$page.props.flash?.error" class="bg-red-500 text-white p-4">
+    {{ $page.props.flash.error.message }}
+  </div>
+  <slot />
+</template>
+```
+
+> [!WARNING]
+> The obsolete `'props'` mode (`Inertia::share()`) was removed in version 2.0 because global shared props do not survive HTTP redirects reliably. Setting `inertia_mode => 'props'` explicitly throws an `InvalidConfigurationException` at application boot.
 
 ---
 

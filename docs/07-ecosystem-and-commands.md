@@ -238,5 +238,92 @@ class PaymentFailed extends Exception
 
 > **Note:** The `ddd:error` command requires the `tey/laravel-ddd` package to be installed in your project. If it is missing, the command will gracefully halt and prompt you to install it.
 
+---
+
+
+---
+
+## ⚡ Caching & Optimization: `errors:cache` & `errors:clear`
+
+To guarantee zero-overhead reflection in production, the package provides a native caching subsystem that compiles all exception metadata into `bootstrap/cache/errors.php`.
+
+### Compiling Cache: `php artisan errors:cache`
+
+```bash
+php artisan errors:cache
+```
+
+This command:
+1. Scans all directories defined in `config('errors.scan_paths')` using `PhpToken` (fast token-based discovery).
+2. Runs static reflection on discovered exception classes.
+3. Validates attribute combinations with `AttributeValidator` (e.g. valid HTTP codes, valid log levels, well-formed error codes).
+4. Dumps an optimized PHP array to `bootstrap/cache/errors.php`.
+
+Once cached, `AttributeCache` loads the pre-compiled file directly without scanning directories or reflecting classes at runtime.
+
+> **Laravel Optimize Integration:** When you run `php artisan optimize`, Laravel automatically triggers `errors:cache` alongside config and route caches.
+
+### Clearing Cache: `php artisan errors:clear`
+
+```bash
+php artisan errors:clear
+```
+
+Deletes `bootstrap/cache/errors.php`. This is also automatically invoked by `php artisan optimize:clear`.
+
+---
+
+
+---
+
+## 🩺 System Health Diagnostics: `errors:doctor`
+
+Before deploying to production, run `errors:doctor` to perform a comprehensive health check on your error-handling configuration and exception classes.
+
+```bash
+php artisan errors:doctor
+```
+
+It validates:
+- Configuration sanity (`errors.php`)
+- Existence of configured scan directories
+- Registered Context Detectors & Exception Renderers
+- Registered Error Reporters
+- Discovers exceptions and checks for invalid attribute usages (e.g., malformed `#[ErrorCode]` format, invalid HTTP status codes)
+- Attribute cache status (`bootstrap/cache/errors.php`)
+
+If any issues are found, it outputs clear, actionable advice to resolve them before shipping.
+
+---
+
+
+---
+
+## 📋 Exception Catalog: `errors:list`
+
+Inspect all attributed exceptions defined across your codebase:
+
+```bash
+php artisan errors:list
+```
+
+You can filter exceptions by name or logging channel:
+
+```bash
+# Filter by class name substring:
+php artisan errors:list --filter=Payment
+
+# Filter by logging channel:
+php artisan errors:list --channel=slack
+```
+
+The command renders a clear table showing:
+- **Class**: Full class name of the exception
+- **HTTP Code**: Status code configured via `#[HttpCode]`
+- **Log Level**: PSR-3 log level via `#[LogAs]`
+- **Error Code**: RFC 9457 code via `#[ErrorCode]`
+- **Channels**: Log channels via `#[ReportTo]`
+- **Rate Limit**: Thresholds via `#[RateLimit]`
+- **Audit**: Retention and category via `#[Audit]`
 
 ---

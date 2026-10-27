@@ -161,17 +161,25 @@ This means if a raw `PDOException` is thrown during a **Livewire** request, the 
 
 If you are building an API and using Laravel's `FormRequest` classes, you might wonder what happens when a user submits invalid data. Does the package log the error? Does it change the 422 JSON response?
 
-The answer is **No, by design.**
-
-As mentioned in the *Bypassing the Pipeline* section, `\Illuminate\Validation\ValidationException::class` is in the `pass_through` array by default.
+By default, **No.** `\Illuminate\Validation\ValidationException::class` is in the `pass_through` array.
 
 When validation fails in a Form Request:
 1. Laravel throws a `ValidationException`.
 2. The `ErrorManager` sees it in the `pass_through` array and ignores it.
-3. It is **not** logged to Slack, Flare, or your log files (which is good, you don't want alerts for every typo a user makes).
+3. It is **not** logged to Slack, Flare, or your log files.
 4. Laravel natively takes over and returns the standard `422 Unprocessable Entity` JSON response with the `$errors` bag.
 
-If you ever *want* to intercept validation errors (for example, to force them into a proprietary JSON format via your `ApiRenderer`), simply remove `ValidationException::class` from the `pass_through` array in `config/errors.php`. However, sticking to Laravel's native 422 structure is highly recommended!
+### Opt-in: Unified RFC 9457 Validation Responses
+If you want 422 Validation errors automatically formatted into the same **RFC 9457 Problem Details** standard as your other API exceptions, you do not need to remove it from `pass_through`. Simply enable the built-in option in `config/errors.php`:
+
+```php
+'problem_details' => [
+    'enabled'          => true,
+    'unify_validation' => true,
+],
+```
+
+When enabled, `ErrorHandler` registers `ValidationProblemRenderer`, returning an `application/problem+json` payload with RFC 9457 `invalid-params` containing field pointers and error messages.
 
 ---
 

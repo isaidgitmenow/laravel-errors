@@ -59,9 +59,9 @@ class CardDeclinedException extends \Exception {}
 
 ### `#[WithContext(array $properties = [], array $sensitive = [])]`
 Automatically extracts public properties from your exception class.
-1. The data is injected into Laravel 11's global `Context::push('errors', ...)` and `Context::addHidden('errors', ...)`.
+1. The data is pushed into Laravel's global context via `Context::push('errors', ...)`.
 2. Sentry, Flare, and your Log files will automatically pick this up.
-3. The data is automatically sanitized by the `Masker` if any keys match the `#[Sensitive]` configurations.
+3. The data is automatically sanitized by the `Masker` if any keys match the `#[Sensitive]` attribute or the `config/errors.php` `sanitize` list.
 
 ```php
 use Isaidgitmenow\LaravelErrors\Attributes\WithContext;
@@ -99,18 +99,18 @@ use Isaidgitmenow\LaravelErrors\Attributes\Audit;
 class PaymentFailedException extends \Exception {}
 ```
 
-### `#[ErrorCode(string $code, string $type, string $title)]`
-Defines a specific, RFC 9457 compliant error code and type. This is returned to the frontend instead of the generic exception class name.
+### `#[ErrorCode(string $code, ?string $type = null, ?string $title = null)]`
+Defines a specific, RFC 9457 compliant error code (must be `SCREAMING_SNAKE_CASE`, 3–64 chars). `$type` and `$title` are optional; if omitted, type defaults to `{type_base_url}/{kebab-code}` and title defaults to humanized code title.
 
 ```php
 use Isaidgitmenow\LaravelErrors\Attributes\ErrorCode;
 
-#[ErrorCode(code: 'E_FUNDS', type: 'https://docs.api.com/errors/funds', title: 'Insufficient Funds')]
+#[ErrorCode(code: 'INSUFFICIENT_FUNDS', type: 'https://docs.api.com/errors/funds', title: 'Insufficient Funds')]
 class InsufficientFundsException extends \Exception {}
 ```
 
 ### `#[LogAs(string $level)]`
-Overrides the default `error` log level (e.g., changes it to `critical`, `warning`, `info`).
+Overrides the default `error` log level (e.g., changes it to `critical`, `warning`, `info`, `notice`, `debug`).
 
 ```php
 use Isaidgitmenow\LaravelErrors\Attributes\LogAs;
@@ -119,8 +119,8 @@ use Isaidgitmenow\LaravelErrors\Attributes\LogAs;
 class SecurityBreachException extends \Exception {}
 ```
 
-### `#[Sensitive(string $mask)]`
-Used on properties inside the exception class to automatically redact their value before they are logged or added to the context. Supports masks like `[REDACTED]`, `first_last`, `last4`, or `random`.
+### `#[Sensitive(string $mask = '[REDACTED]')]`
+Used on properties inside the exception class to automatically redact their value before they are logged or added to the context. Supports masks: `[REDACTED]`, `first_last`, `last4`, `email`, `hash` (HMAC sha256), and `length` (e.g. `[REDACTED:16]`).
 
 ```php
 use Isaidgitmenow\LaravelErrors\Attributes\Sensitive;

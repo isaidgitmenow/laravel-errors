@@ -122,6 +122,7 @@ For detailed usage and advanced configuration, please refer to the specific docu
 - 🐞 Xdebug IDE Enrichment
 - 🔀 Routing to Different Log Channels
 - 🌍 Environment-Specific Reporting
+- 🏛️ Immutable Compliance Audit Trail (`#[Audit]`)
 
 ### [Exception Handling Mechanics](docs/05-exception-handling-mechanics.md)
 - 🚧 Bypassing the Pipeline: Native Laravel Exceptions
@@ -145,6 +146,9 @@ For detailed usage and advanced configuration, please refer to the specific docu
 - 💻 Artisan Commands Integration
 - 🛠️ Generating Exceptions: `make:error`
 - 🏗️ Domain Driven Design (DDD) Support
+- ⚡ Caching & Optimization: `errors:cache` & `errors:clear`
+- 🩺 System Health Diagnostics: `errors:doctor`
+- 📋 Exception Catalog: `errors:list`
 
 ### [Testing And Ci](docs/08-testing-and-ci.md)
 - 🧪 Testing Your Application
