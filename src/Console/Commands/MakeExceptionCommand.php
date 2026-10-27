@@ -25,9 +25,11 @@ class MakeExceptionCommand extends Command
 
     protected $signature = 'make:error
                             {name : The name of the exception class (e.g. PaymentFailed)}
+                            {--type= : The error type archetype: "simple" (4xx + DontReport) or "monitored" (5xx + ReportTo + RateLimit + Context)}
                             {--http=500 : The HTTP status code for #[HttpCode]}
                             {--report= : The reporting channel(s) for #[ReportTo], comma-separated}
-                            {--env= : Restrict #[ReportTo] to these environments, comma-separated}';
+                            {--env= : Restrict #[ReportTo] to these environments, comma-separated}
+                            {--dont-report : Explicitly add #[DontReport] attribute}';
 
     protected $description = 'Generate a new decorated exception class with Laravel-Errors attributes';
 
@@ -39,8 +41,19 @@ class MakeExceptionCommand extends Command
     public function handle(): int
     {
         try {
-            $name     = $this->validatedClassName((string) $this->argument('name'));
-            $http     = $this->validatedHttp($this->option('http'));
+            $name         = $this->validatedClassName((string) $this->argument('name'));
+            $type         = $this->validatedType($this->option('type'));
+            $explicitHttp = $this->input->hasParameterOption('--http');
+            $rawHttp      = $this->option('http');
+
+            if ($type === 'simple' && ! $explicitHttp) {
+                $rawHttp = 400;
+            }
+
+            $http         = $this->validatedHttp($rawHttp);
+            $dontReport   = (bool) $this->option('dont-report') || $type === 'simple';
+            $isMonitored  = $type === 'monitored';
+
             // N-07: Validate --report AND --env, not just --report
             $channels = $this->option('report') ? $this->validatedList((string) $this->option('report'), 'report channel') : [];
             $envs     = $this->option('env') ? $this->validatedList((string) $this->option('env'), 'environment') : [];
@@ -59,7 +72,10 @@ class MakeExceptionCommand extends Command
         }
 
         $this->files->ensureDirectoryExists(dirname($targetPath));    // ABIA ACUM atingem discul
-        $this->files->put($targetPath, $this->buildStub($namespace, $class, $http, $channels, $envs));
+        $this->files->put(
+            $targetPath,
+            $this->buildStub($namespace, $class, $http, $channels, $envs, $dontReport, $isMonitored)
+        );
 
         $this->components->info("Exception [{$class}] created successfully.");
         $this->components->twoColumnDetail('File', $targetPath);

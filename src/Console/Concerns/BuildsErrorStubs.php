@@ -19,18 +19,32 @@ trait BuildsErrorStubs
      * @param list<string> $channels
      * @param list<string> $envs
      */
-    private function buildStub(string $namespace, string $class, int $http = 500, array $channels = [], array $envs = []): string
-    {
+    private function buildStub(
+        string $namespace,
+        string $class,
+        int $http = 500,
+        array $channels = [],
+        array $envs = [],
+        bool $dontReport = false,
+        bool $isMonitored = false
+    ): string {
         $stub = $this->files->get($this->stubPath());
 
-        $useStatements = $this->buildUseStatements($http, $channels);
-        $attributes    = $this->buildAttributes($http, $channels, $envs);
+        $useStatements = $this->buildUseStatements($http, $channels, $dontReport, $isMonitored);
+        $attributes    = $this->buildAttributes($http, $channels, $envs, $dontReport, $isMonitored);
+        $body          = $this->buildBody($isMonitored);
 
-        return str_replace(
+        $contents = str_replace(
             ['{{ namespace }}', '{{ class }}', '{{ use_statements }}', '{{ class_attributes }}'],
             [$namespace, $class, $useStatements, $attributes],
             $stub,
         );
+
+        if (str_contains($contents, '{{ body }}')) {
+            return str_replace('{{ body }}', $body, $contents);
+        }
+
+        return str_replace("    //", rtrim($body), $contents);
     }
 
     /**
@@ -38,16 +52,30 @@ trait BuildsErrorStubs
      *
      * @param list<string> $channels
      */
-    private function buildUseStatements(int $http, array $channels): string
+    private function buildUseStatements(int $http, array $channels, bool $dontReport = false, bool $isMonitored = false): string
     {
         $uses = [];
 
-        if ($http !== 500) {
+        if ($isMonitored) {
+            $uses[] = 'use Throwable;';
+        }
+
+        if ($dontReport) {
+            $uses[] = 'use Isaidgitmenow\\LaravelErrors\\Attributes\\DontReport;';
+        }
+
+        if ($http !== 500 || $isMonitored) {
             $uses[] = 'use Isaidgitmenow\\LaravelErrors\\Attributes\\HttpCode;';
         }
 
         if ($channels !== []) {
             $uses[] = 'use Isaidgitmenow\\LaravelErrors\\Attributes\\ReportTo;';
+        }
+
+        if ($isMonitored) {
+            $uses[] = 'use Isaidgitmenow\\LaravelErrors\\Attributes\\RateLimit;';
+            $uses[] = 'use Isaidgitmenow\\LaravelErrors\\Attributes\\WithContext;';
+            $uses[] = 'use Isaidgitmenow\\LaravelErrors\\Attributes\\Sensitive;';
         }
 
         return empty($uses) ? '' : "\n" . implode("\n", $uses);
@@ -61,12 +89,16 @@ trait BuildsErrorStubs
      * @param list<string> $channels
      * @param list<string> $envs
      */
-    private function buildAttributes(int $http, array $channels, array $envs): string
+    private function buildAttributes(int $http, array $channels, array $envs, bool $dontReport = false, bool $isMonitored = false): string
     {
         $lines = [];
 
-        if ($http !== 500) {
+        if ($http !== 500 || $isMonitored) {
             $lines[] = "#[HttpCode({$http})]";
+        }
+
+        if ($dontReport) {
+            $lines[] = '#[DontReport] // Client error: safe for client, suppressed from Sentry/Slack';
         }
 
         if ($channels !== []) {
@@ -84,7 +116,52 @@ trait BuildsErrorStubs
             }
         }
 
+        if ($isMonitored) {
+            $lines[] = '#[RateLimit(max: 5, intervalInMinutes: 1)] // Prevents alert floods';
+            $lines[] = '#[WithContext] // Promoted constructor properties below are auto-logged and reported';
+        }
+
         return empty($lines) ? '' : "\n" . implode("\n", $lines) . "\n";
+    }
+
+    private function buildBody(bool $isMonitored = false): string
+    {
+        if (! $isMonitored) {
+            return <<<'PHP'
+    public function __construct(
+        // [1] Safe public message returned to the client / UI:
+        string $message = 'The requested action could not be completed.',
+
+        // [2] Add custom client-safe parameters here:
+        // public readonly ?string $field = null,
+    ) {
+        parent::__construct($message);
+    }
+
+PHP;
+        }
+
+        return <<<'PHP'
+    public function __construct(
+        // [1] CONTEXT PARAMETERS:
+        //     Public properties are auto-captured by #[WithContext] and sent to logs/Slack/Sentry.
+        //     Add your custom parameters here. Use #[Sensitive] to mask secrets:
+        // public int $entityId,
+        // #[Sensitive('last4')] public string $secretToken = '',
+
+        // [2] SAFE PUBLIC MESSAGE:
+        //     Message displayed to the client / UI response (masks internal server details):
+        string $message = 'An unexpected error occurred.',
+
+        // [3] INCOMING ERROR OBJECT ($previous):
+        //     Pass the caught exception when wrapping inside catch (\Throwable $e):
+        //     Usage: throw new self(message: '...', previous: $e);
+        ?Throwable $previous = null,
+    ) {
+        parent::__construct($message, previous: $previous);
+    }
+
+PHP;
     }
 
     /**

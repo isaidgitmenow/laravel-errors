@@ -54,9 +54,11 @@ class MakeDddErrorCommand extends Command
     protected $signature = 'ddd:error
                             {name : Exception name or shorthand "Domain:ClassName" (e.g. Invoicing:PaymentFailed)}
                             {--domain= : The domain name (overrides shorthand prefix)}
+                            {--type= : The error type archetype: "simple" (4xx + DontReport) or "monitored" (5xx + ReportTo + RateLimit + Context)}
                             {--http=500 : The HTTP status code for #[HttpCode]}
                             {--report= : The reporting channel(s) for #[ReportTo], comma-separated}
-                            {--env= : Restrict #[ReportTo] to these environments, comma-separated}';
+                            {--env= : Restrict #[ReportTo] to these environments, comma-separated}
+                            {--dont-report : Explicitly add #[DontReport] attribute}';
 
     protected $description = 'Generate a new decorated exception class inside a DDD domain module';
 
@@ -83,7 +85,18 @@ class MakeDddErrorCommand extends Command
             if ($domain) {
                 $domain = $this->validatedSegment($domain, 'domain');
             }
-            $http     = $this->validatedHttp($this->option('http'));
+            $type         = $this->validatedType($this->option('type'));
+            $explicitHttp = $this->input->hasParameterOption('--http');
+            $rawHttp      = $this->option('http');
+
+            if ($type === 'simple' && ! $explicitHttp) {
+                $rawHttp = 400;
+            }
+
+            $http         = $this->validatedHttp($rawHttp);
+            $dontReport   = (bool) $this->option('dont-report') || $type === 'simple';
+            $isMonitored  = $type === 'monitored';
+
             $channels = $this->option('report') ? $this->validatedList((string) $this->option('report'), 'report channel') : [];
             $envs     = $this->option('env') ? $this->validatedList((string) $this->option('env'), 'environment') : [];
         } catch (\InvalidArgumentException $ex) {
@@ -116,7 +129,10 @@ class MakeDddErrorCommand extends Command
         }
 
         $this->files->ensureDirectoryExists(dirname($targetPath));
-        $this->files->put($targetPath, $this->buildStub($namespace, $class, $http, $channels, $envs));
+        $this->files->put(
+            $targetPath,
+            $this->buildStub($namespace, $class, $http, $channels, $envs, $dontReport, $isMonitored)
+        );
 
         $this->components->info("Exception [{$class}] created in domain [{$domain}].");
         $this->components->twoColumnDetail('File', $targetPath);

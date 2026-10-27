@@ -1,6 +1,99 @@
 # Usage And Attributes
 
-## 📖 Usage: The Attributes API
+## 🎯 Which Error Archetype Do You Need?
+
+Exception design starts with one decision:
+
+### Archetype A: The Simple Error (Client Mistake / 4xx)
+- **Decision:** A client-side mistake occurred (validation, resource not found, forbidden action). You want a clean HTTP status and public message, with **zero log or tracker noise**.
+- **Generate Command:**
+  ```bash
+  php artisan make:error ActionRejected --type=simple --http=400
+  ```
+- **Generated Skeleton:**
+  ```php
+  namespace App\Exceptions;
+
+  use Exception;
+  use Isaidgitmenow\LaravelErrors\Attributes\DontReport;
+  use Isaidgitmenow\LaravelErrors\Attributes\HttpCode;
+
+  #[HttpCode(400)]
+  #[DontReport] // Client error: safe for client, suppressed from Sentry/Slack
+  class ActionRejected extends Exception
+  {
+      public function __construct(
+          // [1] Safe public message returned to the client / UI:
+          string $message = 'The requested action could not be completed.',
+
+          // [2] Add custom client-safe parameters here:
+          // public readonly ?string $field = null,
+      ) {
+          parent::__construct($message);
+      }
+  }
+  ```
+
+### Archetype B: Monitored Error With Error Object (Server / External / $previous)
+- **Decision:** A server error occurred or you caught a failure from an external SDK/database (`catch (\Throwable $e)`). You need to **pass that error object forward** (`$previous: $e`), attach **debug context**, mask secrets with `#[Sensitive]`, and alert Slack/Sentry.
+- **Generate Command:**
+  ```bash
+  php artisan make:error OperationFailed --type=monitored --report=slack --env=production
+  ```
+- **Generated Skeleton:**
+  ```php
+  namespace App\Exceptions;
+
+  use Exception;
+  use Throwable;
+  use Isaidgitmenow\LaravelErrors\Attributes\HttpCode;
+  use Isaidgitmenow\LaravelErrors\Attributes\ReportTo;
+  use Isaidgitmenow\LaravelErrors\Attributes\RateLimit;
+  use Isaidgitmenow\LaravelErrors\Attributes\WithContext;
+  use Isaidgitmenow\LaravelErrors\Attributes\Sensitive;
+
+  #[HttpCode(500)]
+  #[ReportTo('slack', environments: ['production'])]
+  #[RateLimit(max: 5, intervalInMinutes: 1)] // Prevents alert floods
+  #[WithContext] // Promoted constructor properties below are auto-logged and reported
+  class OperationFailed extends Exception
+  {
+      public function __construct(
+          // [1] CONTEXT PARAMETERS:
+          //     Public properties are auto-captured by #[WithContext] and sent to logs/Slack/Sentry.
+          //     Add your custom parameters here. Use #[Sensitive] to mask secrets:
+          public int $entityId,
+          #[Sensitive('last4')] public string $secretToken = '',
+
+          // [2] SAFE PUBLIC MESSAGE:
+          //     Message displayed to the client / UI response (masks internal server details):
+          string $message = 'An unexpected error occurred.',
+
+          // [3] INCOMING ERROR OBJECT ($previous):
+          //     Pass the caught exception when wrapping inside catch (\Throwable $e):
+          //     Usage: throw new self(message: '...', previous: $e);
+          ?Throwable $previous = null,
+      ) {
+          parent::__construct($message, previous: $previous);
+      }
+  }
+  ```
+- **Usage When Wrapping Caught Exceptions:**
+  ```php
+  try {
+      $service->execute();
+  } catch (\Throwable $e) {
+      throw new OperationFailed(
+          entityId: 101,
+          secretToken: 'sk_live_abc123456789',
+          previous: $e // <-- Preserves the root-cause exception object
+      );
+  }
+  ```
+
+---
+
+## 📖 The Attributes API Reference
 
 Instead of writing logic inside your exception classes or the global handler, you decorate your exceptions with attributes.
 

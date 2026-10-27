@@ -49,6 +49,20 @@ trait ValidatesErrorInput
         return $http;
     }
 
+    private function validatedType(mixed $raw): ?string
+    {
+        if ($raw === null || (is_string($raw) && trim($raw) === '')) {
+            return null;
+        }
+
+        $type = strtolower(trim((string) $raw));
+        if (! in_array($type, ['simple', 'monitored'], true)) {
+            throw new \InvalidArgumentException("Invalid --type [{$raw}]. Allowed values are: 'simple', 'monitored'.");
+        }
+
+        return $type;
+    }
+
     /** @return list<string> */
     private function validatedList(string $raw, string $label): array
     {

@@ -191,4 +191,40 @@ describe('ddd:error – attribute options', function () {
         expect($contents)->toContain('use Isaidgitmenow\LaravelErrors\Attributes\ReportTo;');
     });
 
+    it('generates a simple error archetype in DDD with --type=simple', function () {
+        $targetPath = dddExceptionPath('Finance', 'SimpleDddError');
+        $this->cleanupPaths[] = dirname($targetPath, 2);
+
+        $this->artisan('ddd:error', [
+            'name'   => 'Finance:SimpleDddError',
+            '--type' => 'simple',
+            '--http' => '422',
+        ])->assertSuccessful();
+
+        $contents = file_get_contents($targetPath);
+        expect($contents)->toContain('#[HttpCode(422)]');
+        expect($contents)->toContain('#[DontReport]');
+        expect($contents)->toContain('use Isaidgitmenow\LaravelErrors\Attributes\DontReport;');
+    });
+
+    it('generates a monitored error archetype in DDD with --type=monitored', function () {
+        $targetPath = dddExceptionPath('Finance', 'MonitoredDddError');
+        $this->cleanupPaths[] = dirname($targetPath, 2);
+
+        $this->artisan('ddd:error', [
+            'name'     => 'Finance:MonitoredDddError',
+            '--type'   => 'monitored',
+            '--http'   => '503',
+            '--report' => 'slack',
+        ])->assertSuccessful();
+
+        $contents = file_get_contents($targetPath);
+        expect($contents)->toContain('#[HttpCode(503)]');
+        expect($contents)->toContain("#[ReportTo('slack')]");
+        expect($contents)->toContain('#[RateLimit(max: 5, intervalInMinutes: 1)]');
+        expect($contents)->toContain('#[WithContext]');
+        expect($contents)->toContain('use Throwable;');
+        expect($contents)->toContain('?Throwable $previous = null');
+    });
+
 });

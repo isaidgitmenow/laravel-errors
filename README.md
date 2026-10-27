@@ -90,6 +90,161 @@ return Application::configure(basePath: dirname(__DIR__))
 
 ---
 
+## ⚡ Quick Start: 2 Error Archetypes
+
+Exception handling boils down to one fundamental decision: **Is it a simple client error, or a monitored error requiring the error object?**
+
+---
+
+### 1️⃣ When you need a SIMPLE ERROR (Client mistake / 4xx)
+> **Decision:** A client-side mistake occurred (validation failed, resource not found, forbidden action). You want to return the correct HTTP status and clean message to the client **without polluting your Slack or Sentry with false alarms**.
+
+**1. Run the command:**
+```bash
+php artisan make:error ActionRejected --type=simple --http=400
+```
+
+**2. What it generates (`app/Exceptions/ActionRejected.php`):**
+```php
+namespace App\Exceptions;
+
+use Exception;
+use Isaidgitmenow\LaravelErrors\Attributes\DontReport;
+use Isaidgitmenow\LaravelErrors\Attributes\HttpCode;
+
+#[HttpCode(400)]
+#[DontReport] // Client error: safe for client, suppressed from Sentry/Slack
+class ActionRejected extends Exception
+{
+    public function __construct(
+        // [1] Safe public message returned to the client / UI:
+        string $message = 'The requested action could not be completed.',
+
+        // [2] Add custom client-safe parameters here:
+        // public readonly ?string $field = null,
+    ) {
+        parent::__construct($message);
+    }
+}
+```
+
+**3. Throw it in your Controller, Action, or Service:**
+```php
+throw new ActionRejected('The requested action could not be completed.');
+```
+
+**🎉 What happens automatically (Result):**
+- **Client (API / Web)**: Receives a clean HTTP `400` error response:
+  ```json
+  {
+      "message": "The requested action could not be completed.",
+      "code": "HTTP_400",
+      "status": 400,
+      "error_id": "01JAX6M78N0B1C2D3E4F5G6H7J",
+      "errors": []
+  }
+  ```
+- **Inertia / Livewire / Filament**: Displays the notification without crashing component state.
+- **Slack & Sentry**: **Completely silent** (no log noise, zero alert fatigue).
+
+---
+
+### 2️⃣ When you have an ERROR OBJECT and need MONITORING (Server / External / $previous)
+> **Decision:** An internal failure occurred or an external service failed. A raw error object `$e` arrived from a `try/catch (\Throwable $e)`. You need to **pass that error object forward** (`$previous: $e`), attach **debug context**, mask secrets, and alert Slack/Sentry.
+
+**1. Run the command:**
+```bash
+php artisan make:error OperationFailed --type=monitored --report=slack --env=production
+```
+
+**2. What it generates (`app/Exceptions/OperationFailed.php`):**
+```php
+namespace App\Exceptions;
+
+use Exception;
+use Throwable;
+use Isaidgitmenow\LaravelErrors\Attributes\HttpCode;
+use Isaidgitmenow\LaravelErrors\Attributes\ReportTo;
+use Isaidgitmenow\LaravelErrors\Attributes\RateLimit;
+use Isaidgitmenow\LaravelErrors\Attributes\WithContext;
+use Isaidgitmenow\LaravelErrors\Attributes\Sensitive;
+
+#[HttpCode(500)]
+#[ReportTo('slack', environments: ['production'])]
+#[RateLimit(max: 5, intervalInMinutes: 1)] // Prevents alert floods
+#[WithContext] // Promoted constructor properties below are auto-logged and reported
+class OperationFailed extends Exception
+{
+    public function __construct(
+        // [1] CONTEXT PARAMETERS:
+        //     Public properties are auto-captured by #[WithContext] and sent to logs/Slack/Sentry.
+        //     Add your custom parameters here. Use #[Sensitive] to mask secrets:
+        public int $entityId,
+        #[Sensitive('last4')] public string $secretToken = '',
+
+        // [2] SAFE PUBLIC MESSAGE:
+        //     Message displayed to the client / UI response (masks internal server details):
+        string $message = 'An unexpected error occurred.',
+
+        // [3] INCOMING ERROR OBJECT ($previous):
+        //     Pass the caught exception when wrapping inside catch (\Throwable $e):
+        //     Usage: throw new self(message: '...', previous: $e);
+        ?Throwable $previous = null,
+    ) {
+        parent::__construct($message, previous: $previous);
+    }
+}
+```
+
+**3. Catch the incoming error object and pass it forward:**
+```php
+try {
+    $thirdPartyService->execute();
+} catch (\Throwable $e) { // <-- Raw incoming error object
+    // Pass it forward via $previous so root cause and PHP stack trace are preserved:
+    throw new OperationFailed(
+        entityId: 101,
+        secretToken: 'sk_live_abc123456789',
+        previous: $e // <-- Preserves the root cause exception object
+    );
+}
+```
+
+**🎉 What happens automatically (Result):**
+- **Client (API / Frontend)**: Receives a sanitized HTTP 500 error response with a tracking `error_id` reference (**never leaks secrets or stack traces**):
+  ```json
+  {
+      "message": "An unexpected error occurred.",
+      "code": "HTTP_500",
+      "status": 500,
+      "error_id": "01JAX7K89M2N3P4Q5R6S7T8U9V",
+      "errors": []
+  }
+  ```
+- **Slack, Sentry & Logs**: Receive full forensic context with `#[Sensitive]` masked and the original root-cause exception attached:
+  ```json
+  {
+      "error_id": "01JAX7K89M2N3P4Q5R6S7T8U9V",
+      "error_code": "HTTP_500",
+      "original_message": "Connection timed out after 5000ms",
+      "error_context": {
+          "entityId": 101,
+          "secretToken": "sk_live_****6789"
+      }
+  }
+  ```
+- **Anti-Spam**: If 500 requests fail within a minute, Slack receives at most 5 alerts per minute thanks to `#[RateLimit]`.
+
+---
+
+### 💡 Quick Comparison
+
+| Decision | Command Archetype | What Client Receives | What Gets Sent to Slack / Sentry |
+|---|---|---|---|
+| **Simple Error** | `--type=simple` | Safe HTTP status + clean message | **Nothing** (0 log noise) |
+| **Needs Error Object & Monitoring** | `--type=monitored` | Safe message + `error_id` tracking | Full context, masked secrets, `$previous` root cause, alert |
+
+---
 
 ## 📚 Documentation
 

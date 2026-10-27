@@ -154,19 +154,41 @@ class PaymentFailed extends Exception
 }
 ```
 
+### What Throwing This Produces (Result)
+
+```php
+throw new PaymentFailed("Stripe gateway timed out");
+```
+
+- **HTTP Response**: The client receives HTTP 402 with a structured payload and unique trace ULID (`error_id`), regardless of whether the request came from API, Inertia, Livewire, or Filament.
+- **Reporting**: Automatically routes the incident report and context to the `slack` channel (only in `production`).
+- **Safety**: Unhandled exceptions never cause raw 500 white screens.
+
 The command automatically:
 - Adds only the `use` statements for the attributes you requested
 - Correctly formats single vs. multi-channel `#[ReportTo]`
-- Applies the `environments:` named argument when `--env` is provided
+### Generating by Error Type Archetype
+
+You can decide the error archetype directly using the `--type` option:
+
+```bash
+# 1. Simple Client Error (4xx, #[DontReport], no log noise)
+php artisan make:error ActionRejected --type=simple --http=400
+
+# 2. Monitored System Error (5xx, #[ReportTo], #[RateLimit], #[WithContext], receives error object $previous)
+php artisan make:error OperationFailed --type=monitored --report=slack --env=production
+```
 
 ### Options Reference
 
 | Option | Default | Description |
 |---|---|---|
 | `{name}` | *(required)* | Class name. Supports `/` for sub-namespacing (e.g. `Billing/CardDeclined`) |
-| `--http` | `500` | HTTP status code for `#[HttpCode]`. Omitted entirely if 500 (the default). |
+| `--type` | *(none)* | Error archetype: `"simple"` (adds `#[DontReport]`, defaults to 400) or `"monitored"` (adds `#[RateLimit]`, `#[WithContext]`, constructor with `$previous`) |
+| `--http` | `500` | HTTP status code for `#[HttpCode]`. Defaults to 400 when `--type=simple` without explicit `--http`. |
 | `--report` | *(none)* | Comma-separated channel name(s). Adds `#[ReportTo]`. Omitted if not specified. |
 | `--env` | *(none)* | Comma-separated environment name(s). Adds the `environments:` argument to `#[ReportTo]`. Requires `--report`. |
+| `--dont-report` | `false` | Explicitly adds the `#[DontReport]` attribute. |
 
 ### Custom Stubs
 
