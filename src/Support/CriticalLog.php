@@ -12,6 +12,7 @@ use Throwable;
 /** Un pachet de error handling care tace când eșuează nu e „self-healing", e invizibil. */
 final class CriticalLog
 {
+    /** @param array<string, mixed> $context */
     public static function once(string $message, Throwable $failure, array $context = []): void
     {
         try {

@@ -13,6 +13,7 @@ use Throwable;
 
 final class LogReporter implements ErrorReporterInterface
 {
+    /** @param array<string, mixed> $config */
     public function __construct(array $config = []) {}
 
     public function shouldReport(Throwable $e): bool

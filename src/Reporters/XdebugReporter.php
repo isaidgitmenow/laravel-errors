@@ -24,6 +24,7 @@ use Throwable;
  */
 final class XdebugReporter implements ErrorReporterInterface, BypassesRateLimiting
 {
+    /** @param array<string, mixed> $config */
     public function __construct(
         private readonly array $config = [],
     ) {}

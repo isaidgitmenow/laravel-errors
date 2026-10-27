@@ -22,7 +22,11 @@ final class ErrorPayload
         ];
     }
 
-    /** Forma JSON legacy — `errors: []` rămâne: clienții fac response.errors.length. */
+    /**
+     * Forma JSON legacy — `errors: []` rămâne: clienții fac response.errors.length.
+     *
+     * @return array{message: string, errors: array{}, code: string, error_id: string}
+     */
     public static function legacyJson(Throwable $e, int $status, string $message): array
     {
         $base = self::base($e, $status, $message);
@@ -30,7 +34,11 @@ final class ErrorPayload
         return ['message' => $base['message'], 'errors' => []] + $base;
     }
 
-    /** Pentru pagini (Inertia/Blade): statusul face parte din props. */
+    /**
+     * Pentru pagini (Inertia/Blade): statusul face parte din props.
+     *
+     * @return array{status: int, message: string, code: string, error_id: string}
+     */
     public static function page(Throwable $e, int $status, string $message): array
     {
         return ['status' => $status] + self::base($e, $status, $message);

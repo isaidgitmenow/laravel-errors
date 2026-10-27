@@ -18,6 +18,7 @@ use Throwable;
  */
 final class FilamentRenderer implements ExceptionRendererInterface
 {
+    /** @param array<string, mixed> $config */
     public function __construct(private readonly array $config = []) {}
 
     public function render(Throwable $e, Request $request): ?Response

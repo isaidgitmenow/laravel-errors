@@ -31,11 +31,11 @@ final class CacheErrorsCommand extends Command
 
         // N-11: Validate attributes BEFORE writing cache — refuse to write with errors
         $issues = $validator->validate($classes);
-        $errors = array_filter($issues, fn ($issue) => $issue->level === 'error');
+        $errors = array_filter($issues, fn (array $issue) => $issue['level'] === 'error');
 
         foreach ($issues as $issue) {
-            $method = $issue->level === 'error' ? 'error' : 'warn';
-            $this->components->{$method}("[{$issue->class}] {$issue->message}");
+            $method = $issue['level'] === 'error' ? 'error' : 'warn';
+            $this->components->{$method}("[{$issue['class']}] {$issue['message']}");
         }
 
         if ($errors !== []) {

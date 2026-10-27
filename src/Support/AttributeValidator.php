@@ -11,7 +11,10 @@ namespace Isaidgitmenow\LaravelErrors\Support;
  */
 final class AttributeValidator
 {
-    /** @param array<class-string, array<string, mixed>> $classes */
+    /**
+     * @param  array<class-string, array<string, mixed>> $classes
+     * @return list<array{level: string, class: string, message: string}>
+     */
     public function validate(array $classes): array
     {
         $issues = [];

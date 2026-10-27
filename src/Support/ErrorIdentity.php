@@ -12,6 +12,7 @@ use WeakMap;
 
 final class ErrorIdentity
 {
+    /** @var WeakMap<object, string>|null */
     private static ?WeakMap $ids = null;
 
     /** Generează întotdeauna; config `error_id.enabled` gate-uiește doar injectarea în răspuns/log/context. */

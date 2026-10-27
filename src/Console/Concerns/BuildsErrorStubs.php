@@ -15,6 +15,9 @@ trait BuildsErrorStubs
     /**
      * Build the stub contents with all replacements applied.
      * N-07: Accepts validated http, channels, envs — no longer reads options directly.
+     *
+     * @param list<string> $channels
+     * @param list<string> $envs
      */
     private function buildStub(string $namespace, string $class, int $http = 500, array $channels = [], array $envs = []): string
     {
@@ -32,6 +35,8 @@ trait BuildsErrorStubs
 
     /**
      * Build the `use` import statements based on options.
+     *
+     * @param list<string> $channels
      */
     private function buildUseStatements(int $http, array $channels): string
     {
@@ -52,6 +57,9 @@ trait BuildsErrorStubs
      * Build the PHP 8 Attribute annotations for the class.
      * N-07: Uses var_export() for channel/env values instead of string concatenation
      * to prevent PHP injection through crafted --env values.
+     *
+     * @param list<string> $channels
+     * @param list<string> $envs
      */
     private function buildAttributes(int $http, array $channels, array $envs): string
     {

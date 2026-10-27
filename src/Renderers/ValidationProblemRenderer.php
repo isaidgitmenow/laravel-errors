@@ -17,6 +17,7 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final class ValidationProblemRenderer
 {
+    /** @param array<string, mixed> $config */
     public function __construct(array $config = []) {}
 
     public function render(ValidationException $e, Request $request): ?Response

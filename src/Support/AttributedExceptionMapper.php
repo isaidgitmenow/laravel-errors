@@ -14,6 +14,7 @@ use WeakMap;
 
 final class AttributedExceptionMapper
 {
+    /** @var WeakMap<Throwable, AttributedHttpException> */
     private WeakMap $wrappers;
 
     public function __construct(private readonly Repository $config)

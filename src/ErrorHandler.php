@@ -127,6 +127,7 @@ final class ErrorHandler
         $exceptions->render(fn (Throwable $e, Request $req) => app(ErrorManagerInterface::class)->render($e, $req));
     }
 
+    /** @param array<string, mixed> $data */
     private static function derivedLevel(array $data): ?string
     {
         return isset($data['http_code']) ? ExceptionInspector::levelForStatus((int) $data['http_code']) : null;

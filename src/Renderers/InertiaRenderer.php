@@ -19,6 +19,7 @@ use Throwable;
  */
 final class InertiaRenderer implements ExceptionRendererInterface
 {
+    /** @param array<string, mixed> $config */
     public function __construct(private readonly array $config = []) {}
 
     public function render(Throwable $e, Request $request): ?Response
@@ -51,6 +52,8 @@ final class InertiaRenderer implements ExceptionRendererInterface
     /**
      * N-09: Don't set non-3xx status on redirect — browser ignores Location with 402.
      * Always use 302 for flash redirects.
+     *
+     * @param array<string, mixed> $payload
      */
     private function flash(Request $request, array $payload): Response
     {

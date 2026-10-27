@@ -8,6 +8,10 @@ use Throwable;
 
 final readonly class ExceptionReported
 {
+    /**
+     * @param array<string, mixed> $sanitizedContext
+     * @param list<class-string>   $reportersRun
+     */
     public function __construct(
         public Throwable $exception,
         public string $errorId,

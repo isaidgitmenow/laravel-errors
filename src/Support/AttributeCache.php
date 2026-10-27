@@ -27,6 +27,7 @@ final class AttributeCache
     /** @var array<string, array<string, mixed>>  memo pentru clase necunoscute (vendor) */
     private array $runtime = [];
 
+    /** @param array<string, mixed> $config */
     public function __construct(
         private readonly Application $app,
         private readonly AttributeReader $reader,

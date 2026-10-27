@@ -6,6 +6,7 @@ namespace Isaidgitmenow\LaravelErrors\Audit;
 
 final readonly class AuditRecord
 {
+    /** @param array<string, mixed> $context */
     public function __construct(
         public string $errorId,
         public string $exceptionClass,
@@ -22,6 +23,7 @@ final readonly class AuditRecord
         public ?\DateTimeImmutable $occurredAt = null,
     ) {}
 
+    /** @return array<string, mixed> */
     public function toArray(): array
     {
         return [

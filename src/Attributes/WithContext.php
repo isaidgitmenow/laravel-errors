@@ -22,6 +22,9 @@ use Attribute;
 #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
 final readonly class WithContext
 {
-    /** @param string[] $properties  @param array<string, string> $sensitive  cheie → mască, pentru array-urile întoarse de metode */
+    /**
+     * @param list<string>          $properties
+     * @param array<string, string> $sensitive   cheie → mască, pentru array-urile întoarse de metode
+     */
     public function __construct(public array $properties = [], public array $sensitive = []) {}
 }

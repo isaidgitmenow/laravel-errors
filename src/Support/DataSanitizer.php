@@ -11,7 +11,11 @@ final class DataSanitizer
     private const MAX_NODES  = 2000;
     private const MAX_STRING = 8192;
 
-    /** @param array<array-key, mixed> $data  @param string[] $sensitiveKeys */
+    /**
+     * @param  array<array-key, mixed> $data
+     * @param  array<array-key, string> $sensitiveKeys
+     * @return array<array-key, mixed>
+     */
     public static function sanitize(array $data, array $sensitiveKeys = []): array
     {
         $budget = self::MAX_NODES;
@@ -19,6 +23,11 @@ final class DataSanitizer
         return self::walk($data, $sensitiveKeys, 0, $budget);
     }
 
+    /**
+     * @param  array<array-key, mixed>  $data
+     * @param  array<array-key, string> $keys
+     * @return array<array-key, mixed>
+     */
     private static function walk(array $data, array $keys, int $depth, int &$budget): array
     {
         if ($depth >= self::MAX_DEPTH) {
@@ -60,6 +69,7 @@ final class DataSanitizer
         return strlen($s) > self::MAX_STRING ? substr($s, 0, self::MAX_STRING) . '…[truncated]' : $s;
     }
 
+    /** @param array<array-key, string> $sensitiveKeys */
     private static function isSensitive(string $key, array $sensitiveKeys): bool
     {
         $key = strtolower($key);

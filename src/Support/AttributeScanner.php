@@ -11,7 +11,12 @@ final class AttributeScanner
 {
     public function __construct(private readonly AttributeReader $reader) {}
 
-    // @return list<string> căi absolute existente; suportă glob (src/Domain/star/Exceptions)
+    /**
+     * Căi absolute existente; suportă glob (src/Domain/star/Exceptions).
+     *
+     * @param  array<array-key, string> $patterns
+     * @return list<string>
+     */
     public function resolvePaths(array $patterns): array
     {
         // N-05: DDD domain path auto-detection at runtime — config/errors.php nu poate depinde de ordinea încărcării config('ddd.*').
@@ -33,6 +38,7 @@ final class AttributeScanner
         return array_values(array_unique($paths));
     }
 
+    /** @param list<string> $paths */
     public function latestMtime(array $paths): int
     {
         $max = 0;
@@ -43,7 +49,10 @@ final class AttributeScanner
         return $max;
     }
 
-    /** @return array<class-string, array<string, mixed>> doar clasele cu cel puțin un atribut al pachetului */
+    /**
+     * @param  list<string> $paths
+     * @return array<class-string, array<string, mixed>> doar clasele cu cel puțin un atribut al pachetului
+     */
     public function scan(array $paths): array
     {
         $out = [];
@@ -80,7 +89,10 @@ final class AttributeScanner
         return $this->failures;
     }
 
-    /** @return iterable<\SplFileInfo> */
+    /**
+     * @param  list<string> $paths
+     * @return iterable<\SplFileInfo>
+     */
     private function files(array $paths): iterable
     {
         if ($paths === []) {
@@ -133,7 +145,12 @@ final class AttributeScanner
         return $namespace === '' ? $class : $namespace . '\\' . $class;
     }
 
-    /** Tokenul anterior ne-whitespace e unul din $kinds? (`new class {}` și `Foo::class`, chiar cu spații). */
+    /**
+     * Tokenul anterior ne-whitespace e unul din $kinds? (`new class {}` și `Foo::class`, chiar cu spații).
+     *
+     * @param array<int, \PhpToken> $tokens
+     * @param list<int>       $kinds
+     */
     private static function precededBy(array $tokens, int $i, array $kinds): bool
     {
         for ($j = $i - 1; $j >= 0; $j--) {

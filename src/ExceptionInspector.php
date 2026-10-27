@@ -21,7 +21,9 @@ use WeakMap;
  */
 final class ExceptionInspector
 {
+    /** @var WeakMap<Throwable, Throwable>|null */
     private static ?WeakMap $originCache  = null;
+    /** @var WeakMap<Throwable, array<array-key, mixed>>|null */
     private static ?WeakMap $contextCache = null;
 
     // ---------------------------------------------------------------- origin & attributes
@@ -250,7 +252,11 @@ final class ExceptionInspector
         return self::$contextCache[$origin] = $ctx;
     }
 
-    /** Contextul trecut și prin lista globală de chei sensibile — forma care iese din pachet. */
+    /**
+     * Contextul trecut și prin lista globală de chei sensibile — forma care iese din pachet.
+     *
+     * @return array<string, mixed>
+     */
     public static function sanitizedContext(Throwable $e): array
     {
         return DataSanitizer::sanitize(self::context($e), (array) config('errors.sanitize', []));

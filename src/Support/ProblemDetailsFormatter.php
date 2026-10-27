@@ -14,6 +14,7 @@ use Throwable;
 /** RFC 9457. title = tipul problemei; textul statusului DOAR când type e about:blank. detail = mesajul public. */
 final class ProblemDetailsFormatter
 {
+    /** @param array<string, mixed> $config */
     public function __construct(private readonly array $config = []) {}
 
     /** @return array<string, mixed> */

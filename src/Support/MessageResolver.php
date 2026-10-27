@@ -18,6 +18,7 @@ use Throwable;
  */
 final class MessageResolver
 {
+    /** @param array<string, mixed> $config */
     public static function public(Throwable $e, int $statusCode, array $config = []): string
     {
         if (($translated = ExceptionInspector::translatedMessage($e)) !== null) {
@@ -44,6 +45,7 @@ final class MessageResolver
         return self::fallback($statusCode, $e, $config);
     }
 
+    /** @param array<string, mixed> $config */
     private static function fallback(int $statusCode, Throwable $e, array $config): string
     {
         $prefix = (string) ($config['fallback_message_prefix'] ?? 'errors.http');

@@ -33,10 +33,15 @@ abstract class AttributedHttpException extends \RuntimeException implements Http
     }
 
     public function getStatusCode(): int   { return $this->statusCode; }
+    /** @return array<string, string> */
     public function getHeaders(): array    { return $this->headers; }
     public function original(): Throwable  { return $this->original; }
 
-    /** Delegare către original, ca hook-urile per-excepție ale Laravel să funcționeze după mapare. */
+    /**
+     * Delegare către original, ca hook-urile per-excepție ale Laravel să funcționeze după mapare.
+     *
+     * @return array<array-key, mixed>
+     */
     public function context(): array
     {
         return method_exists($this->original, 'context') ? (array) $this->original->context() : [];
