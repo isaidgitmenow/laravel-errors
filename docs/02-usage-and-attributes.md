@@ -111,10 +111,16 @@ Instead of writing logic inside your exception classes or the global handler, yo
 > ```
 
 > [!NOTE]
-> **In an exception chain, the thrown exception wins.** The package walks `getPrevious()` from the exception you threw and uses the **first** one that carries attributes. Exceptions without attributes (for example Laravel's `ViewException`) are skipped, so the attributed cause underneath still applies. When you wrap an attributed exception in another attributed exception, the outer one decides the status, message, error code, log level and `#[DontReport]`:
+> **In an exception chain, the thrown exception wins.** The package walks `getPrevious()` from the exception you threw and uses the **first** one that carries attributes. When you wrap an attributed exception in another attributed exception, the outer one decides the status, message, error code, log level and `#[DontReport]`:
 >
 > ```php
 > throw new OrderFailedException('Order failed', previous: $cardDeclined);   // OrderFailedException's attributes apply
+> ```
+>
+> Only **framework wrappers** pass the cause's attributes through: the classes in `errors.pass_through_chain_wrappers` (by default Laravel's `ViewException`, which wraps anything thrown inside a Blade view). Any other exception without attributes is a new error of its own: it does not inherit the cause's status, message, error code, log level, `#[DontReport]`, `#[Audit]`, `#[RateLimit]` or `#[ReportTo]`. The cause's `#[WithContext]` data is still attached to the report.
+>
+> ```php
+> throw new LogicException('Ledger out of sync', previous: $cardDeclined);   // reported as a 500, even if CardDeclined is #[DontReport]
 > ```
 
 ### `#[HttpCode(int $code)]`
@@ -169,6 +175,8 @@ use Isaidgitmenow\LaravelErrors\Attributes\TranslatedMessage;
 #[TranslatedMessage('errors.billing.card_declined')]
 class CardDeclinedException extends \Exception {}
 ```
+
+`$params` maps placeholders to public properties or methods of the exception. A parameter method that throws is replaced with an empty string and logged once through the package's critical log; the exception is still mapped, reported and rendered.
 
 ### `#[WithContext(array $properties = [], array $sensitive = [])]`
 Extracts the public properties you **list** from your exception class (and, on methods, the arrays they return).

@@ -44,7 +44,9 @@ The `ErrorManager` is a singleton bound to the service container. It runs the en
 The `ExceptionInspector` utilizes PHP Reflection via `AttributeCache` to recursively traverse the exception chain (bypassing wrappers) and extract custom attributes. Results are memoized with `WeakMap` per-request for high performance.
 
 - **`origin(Throwable $e): Throwable`**
-  Walks the chain from the thrown exception down (unwrapping the package's own HTTP wrapper) and returns the **first** exception that carries the package's attributes; if none does, the root cause. The thrown exception's attributes therefore win over those of its causes, while unattributed wrappers such as `ViewException` are skipped.
+  Walks the chain from the thrown exception down (unwrapping the package's own HTTP wrapper) and returns the **first** exception that carries the package's attributes; if none does, the root cause. The thrown exception's attributes therefore win over those of its causes. `origin()` is where the context (`#[WithContext]`) is read from.
+- **`governing(Throwable $e): array`**
+  The attributes that decide how the thrown exception is **treated** (status, message, error code, log level, `#[DontReport]`, `#[Audit]`, `#[RateLimit]`, `#[ReportTo]`, `#[RetryAfter]`). They are `origin()`'s attributes only when every exception between the thrown one and `origin()` is a transparent wrapper: the package's own HTTP wrapper or a class in `errors.pass_through_chain_wrappers` (by default `ViewException`). Otherwise they are empty: `new LogicException('...', previous: $cardDeclined)` is a new error and does not inherit `#[DontReport]` or `#[HttpCode]` from its cause. All the getters below read these attributes.
 - **`attributes(Throwable $e): array`**
   Returns all parsed attributes for the given exception class.
 - **`httpCode(Throwable $e): int`**
@@ -79,7 +81,7 @@ The `ExceptionInspector` utilizes PHP Reflection via `AttributeCache` to recursi
 - **`ErrorIdentity`**
   Generates and retrieves a unique, lexicographically sortable ULID for each exception instance. This `error_id` is automatically attached to logs and returned in API responses to allow exact tracing.
 - **`CriticalLog`**
-  The package's own failure log. When something inside the package fails (a reporter throws, a cache store is down, an invalid attribute is found at runtime), it writes a `critical` line to the default log channel, rate-limited to once per minute per failure, and never throws itself. Failures of the package are never silently swallowed.
+  The package's own failure log. When something inside the package fails (a reporter throws, a cache store is down, an invalid attribute is found at runtime), it writes a `critical` line to the default log channel, rate-limited to once per minute per failure, and never throws itself. The rate limit uses your cache store; when that store is down, it falls back to an in-process limit, so the failure is still logged. Failures of the package are never silently swallowed.
 - **`HandlerSlots`**
   A container singleton holding the two callback slots you can register: `LaravelErrors::respond()` (adjust the final response) and `LaravelErrors::renderJsonWhen()` (decide whether a request gets JSON). Replaces static callback closures to ensure testing isolation and container compatibility.
 - **`Masker`**

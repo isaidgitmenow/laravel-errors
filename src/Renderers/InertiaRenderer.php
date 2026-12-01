@@ -70,7 +70,7 @@ final class InertiaRenderer implements ExceptionRendererInterface
         try {
             $back = back();
 
-            if ($request->isMethod('GET') && self::sameUrl($back->getTargetUrl(), $request->fullUrl())) {
+            if ($request->isMethod('GET') && self::sameUrl($back->getTargetUrl(), $request)) {
                 return $this->page($request, $component, $payload, $status);
             }
 
@@ -80,8 +80,16 @@ final class InertiaRenderer implements ExceptionRendererInterface
         }
     }
 
-    private static function sameUrl(string $a, string $b): bool
+    /**
+     * Path + query normalizate, fără schemă/host (diferă în spatele unui proxy). Symfony sortează și
+     * re-encodează query string-ul în fullUrl(), deci ținta trece prin aceeași normalizare.
+     */
+    private static function sameUrl(string $target, Request $request): bool
     {
-        return rtrim($a, '/') === rtrim($b, '/');
+        $back    = Request::create($target);
+        $current = Request::create($request->fullUrl());
+
+        return rtrim($back->getPathInfo(), '/') === rtrim($current->getPathInfo(), '/')
+            && $back->getQueryString() === $current->getQueryString();
     }
 }

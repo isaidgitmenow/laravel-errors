@@ -26,6 +26,8 @@ final class ExceptionInspector
     private static ?WeakMap $originCache  = null;
     /** @var WeakMap<Throwable, array<array-key, mixed>>|null */
     private static ?WeakMap $contextCache = null;
+    /** @var WeakMap<Throwable, bool>|null  originul e atins doar prin noduri transparente? */
+    private static ?WeakMap $governsCache = null;
 
     // ---------------------------------------------------------------- origin & attributes
 
@@ -56,6 +58,55 @@ final class ExceptionInspector
         return self::$originCache[$e] = $deepest;
     }
 
+    /**
+     * Atributele care decid TRATAREA excepției aruncate (status, mesaj, cod, nivel, #[DontReport], #[Audit],
+     * #[RateLimit], #[ReportTo], #[RetryAfter]). Sunt cele ale lui origin() doar dacă între excepția aruncată
+     * și origin() există numai noduri transparente: wrapper-ul pachetului și errors.pass_through_chain_wrappers
+     * (implicit ViewException). Un `new LogicException('...', previous: $cardDeclined)` este o eroare NOUĂ:
+     * nu moștenește #[DontReport] sau #[HttpCode] de la cauză. Contextul (#[WithContext]) se ia în continuare din origin().
+     *
+     * @return array<string, mixed>
+     */
+    public static function governing(Throwable $e): array
+    {
+        self::$governsCache ??= new WeakMap();
+
+        $origin = self::origin($e);
+
+        if (! isset(self::$governsCache[$e])) {
+            $current = $e instanceof AttributedHttpException ? $e->original() : $e;
+            $governs = true;
+
+            while ($current !== null && $current !== $origin) {
+                if (! self::isTransparent($current)) {
+                    $governs = false;
+                    break;
+                }
+                $current = $current->getPrevious();
+            }
+
+            self::$governsCache[$e] = $governs;
+        }
+
+        return self::$governsCache[$e] ? self::attributes($origin) : [];
+    }
+
+    /** Wrapper-e de framework care doar transportă excepția reală (ex. ViewException din Blade). */
+    private static function isTransparent(Throwable $e): bool
+    {
+        if ($e instanceof AttributedHttpException) {
+            return true;
+        }
+
+        foreach ((array) config('errors.pass_through_chain_wrappers', [\Illuminate\View\ViewException::class]) as $wrapper) {
+            if (is_string($wrapper) && $e instanceof $wrapper) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** @return array<string, mixed> */
     public static function attributes(Throwable $e): array
     {
@@ -71,8 +122,7 @@ final class ExceptionInspector
 
     public static function httpCode(Throwable $e): int
     {
-        $origin = self::origin($e);
-        $attrs  = self::attributes($origin);
+        $attrs = self::governing($e);
 
         if (isset($attrs['http_code'])) {
             return (int) $attrs['http_code'];
@@ -97,29 +147,29 @@ final class ExceptionInspector
 
     public static function hasHttpCodeAttribute(Throwable $e): bool
     {
-        return isset(self::attributes(self::origin($e))['http_code']);
+        return isset(self::governing($e)['http_code']);
     }
 
     public static function shouldNotReport(Throwable $e): bool
     {
-        return (bool) (self::attributes(self::origin($e))['dont_report'] ?? false);
+        return (bool) (self::governing($e)['dont_report'] ?? false);
     }
 
     public static function errorCode(Throwable $e): ?string
     {
-        return self::attributes(self::origin($e))['error_code']['code'] ?? null;
+        return self::governing($e)['error_code']['code'] ?? null;
     }
 
     /** @return array{code: string, type: ?string, title: ?string}|null */
     public static function errorCodeDefinition(Throwable $e): ?array
     {
-        return self::attributes(self::origin($e))['error_code'] ?? null;
+        return self::governing($e)['error_code'] ?? null;
     }
 
     /** PSR-3. #[LogAs] explicit → derivat din status → 'error'. */
     public static function logLevel(Throwable $e): string
     {
-        $attrs = self::attributes(self::origin($e));
+        $attrs = self::governing($e);
 
         if (isset($attrs['log_as'])) {
             return $attrs['log_as'];
@@ -145,12 +195,12 @@ final class ExceptionInspector
 
     public static function retryAfter(Throwable $e): ?int
     {
-        return self::attributes(self::origin($e))['retry_after'] ?? null;
+        return self::governing($e)['retry_after'] ?? null;
     }
 
     public static function rateLimit(Throwable $e): ?RateLimit
     {
-        $rl = self::attributes(self::origin($e))['rate_limit'] ?? null;
+        $rl = self::governing($e)['rate_limit'] ?? null;
 
         return $rl === null ? null : new RateLimit($rl['max'], $rl['interval'], $rl['by']);
     }
@@ -158,13 +208,13 @@ final class ExceptionInspector
     /** @return array{retention: string, category: string}|null */
     public static function audit(Throwable $e): ?array
     {
-        return self::attributes(self::origin($e))['audit'] ?? null;
+        return self::governing($e)['audit'] ?? null;
     }
 
     /** @return string[]|null  null = nu e restricționat / nu are atributul */
     public static function reportToChannels(Throwable $e): ?array
     {
-        $attrs    = self::attributes(self::origin($e));
+        $attrs    = self::governing($e);
         $channels = $attrs['report_to'] ?? null;
 
         if ($channels === null) {
@@ -183,7 +233,7 @@ final class ExceptionInspector
     public static function translatedMessage(Throwable $e): ?string
     {
         $origin = self::origin($e);
-        $def    = self::attributes($origin)['translated_message'] ?? null;
+        $def    = self::governing($e)['translated_message'] ?? null;
 
         if ($def === null) {
             return null;
@@ -280,6 +330,7 @@ final class ExceptionInspector
     {
         self::$originCache  = new WeakMap();
         self::$contextCache = new WeakMap();
+        self::$governsCache = new WeakMap();
         if (app()->bound(AttributeCache::class)) {
             app(AttributeCache::class)->flushRuntime();
         }
@@ -300,7 +351,15 @@ final class ExceptionInspector
         }
 
         if (method_exists($origin, $source)) {
-            return $origin->{$source}();
+            // Ca la #[WithContext]: o metodă-parametru care aruncă nu are voie să înlocuiască excepția reală
+            // (translatedMessage() rulează și în Handler::mapException(), în afara oricărui try al pachetului).
+            try {
+                return $origin->{$source}();
+            } catch (Throwable $failure) {
+                CriticalLog::once('laravel-errors #[TranslatedMessage] parameter failed', $failure, ['for' => $origin::class, 'param' => $source]);
+
+                return '';
+            }
         }
 
         return '';

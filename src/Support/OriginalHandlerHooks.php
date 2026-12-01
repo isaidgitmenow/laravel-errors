@@ -6,6 +6,7 @@ declare(strict_types=1);
 namespace Isaidgitmenow\LaravelErrors\Support;
 
 use Closure;
+use Illuminate\Contracts\Debug\ShouldntReport;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Exceptions\Handler;
 use Illuminate\Foundation\Exceptions\ReportableHandler;
@@ -18,15 +19,18 @@ use Throwable;
 
 /**
  * Cu map_http_code activ, Handler-ul Laravel vede wrapper-ul (AttributedHttpException), nu clasa aplicației.
- * Toate verificările instanceof / tipul primului parametru ale hook-urilor aplicației ar rata clasa originală:
+ * Toate verificările instanceof / tipul primului parametru ar rata clasa originală:
  *
+ *   class Quiet extends DomainException implements ShouldntReport {}     // Laravel: niciodată raportată
+ *   class Missing extends NotFoundHttpException {}                        // Laravel: $internalDontReport
  *   $exceptions->dontReport([PaymentFailed::class]);
  *   $exceptions->dontReportWhen(fn (Throwable $e) => $e instanceof PaymentFailed);
  *   $exceptions->report(fn (PaymentFailed $e) => ...);
  *   $exceptions->render(fn (PaymentFailed $e, Request $r) => ...);
  *
- * Această clasă înregistrează câte un pod pentru fiecare tip de hook, care reaplică hook-urile aplicației pe
- * original(). Listele sunt citite la RUNTIME, deci prind și hook-urile înregistrate după ErrorHandler::handle().
+ * Podurile de aici reaplică toate acestea pe original(). Listele sunt citite la RUNTIME, deci prind și hook-urile
+ * înregistrate după ErrorHandler::handle(). Pentru report()/render() există câte un pod ÎNAINTE și unul DUPĂ
+ * callback-ul pachetului, ca fiecare callback al aplicației să ruleze în aceeași poziție ca fără mapare.
  * level() și throttle() NU sunt transmise: folosiți #[LogAs] / #[RateLimit] pe clasă.
  */
 final class OriginalHandlerHooks
@@ -44,7 +48,12 @@ final class OriginalHandlerHooks
 
             $original = $e->original();
 
-            foreach (self::read($handler, 'dontReport') as $type) {
+            // Ce Laravel ar fi ignorat oricum pentru original: ShouldntReport și $internalDontReport (HttpException...).
+            if ($original instanceof ShouldntReport) {
+                return true;
+            }
+
+            foreach ([...self::read($handler, 'dontReport'), ...self::read($handler, 'internalDontReport')] as $type) {
                 if (is_string($type) && $original instanceof $type) {
                     return true;
                 }
@@ -65,21 +74,26 @@ final class OriginalHandlerHooks
         $exceptions->dontReportWhen($bridge);
     }
 
-    /** Podul de report() — se înregistrează DUPĂ callback-ul pachetului, ca ordinea să fie cea fără mapare. */
-    public static function registerReport(Exceptions $exceptions): void
+    /**
+     * Podul de report(). $anchor întoarce callback-ul pachetului (ReportableHandler): podul `before` rulează
+     * callback-urile aplicației înregistrate înaintea lui, podul de după — pe cele înregistrate după.
+     *
+     * @param Closure(): mixed $anchor
+     */
+    public static function registerReport(Exceptions $exceptions, Closure $anchor, bool $before): void
     {
         $handler = $exceptions->handler;
 
-        $exceptions->report(function (AttributedHttpException $e) use ($handler): ?bool {
+        $exceptions->report(function (AttributedHttpException $e) use ($handler, $anchor, $before): ?bool {
             $original = $e->original();
 
-            foreach (self::read($handler, 'reportCallbacks') as $callback) {
-                // Deja rulat de Laravel pe wrapper (inclusiv acest pod), sau nu e pentru clasa originală.
+            foreach (self::slice(self::read($handler, 'reportCallbacks'), $anchor(), $before) as $callback) {
+                // Deja rulat de Laravel pe wrapper (inclusiv podurile), sau nu e pentru clasa originală.
                 if (! $callback instanceof ReportableHandler || $callback->handles($e) || ! $callback->handles($original)) {
                     continue;
                 }
                 if ($callback($original) === false) {
-                    return false;   // ->stop() sau `return false` în callback: Laravel nu mai loghează
+                    return false;   // ->stop() sau `return false` în callback: Laravel nu mai continuă
                 }
             }
 
@@ -87,15 +101,19 @@ final class OriginalHandlerHooks
         });
     }
 
-    /** Podul de render() — după render-ul pachetului, din același motiv (paritate cu ordinea fără mapare). */
-    public static function registerRender(Exceptions $exceptions): void
+    /**
+     * Podul de render(), cu aceeași împărțire înainte/după callback-ul pachetului.
+     *
+     * @param Closure(): mixed $anchor
+     */
+    public static function registerRender(Exceptions $exceptions, Closure $anchor, bool $before): void
     {
         $handler = $exceptions->handler;
 
-        $exceptions->render(function (AttributedHttpException $e, Request $request) use ($handler): mixed {
+        $exceptions->render(function (AttributedHttpException $e, Request $request) use ($handler, $anchor, $before): mixed {
             $original = $e->original();
 
-            foreach (self::read($handler, 'renderCallbacks') as $callback) {
+            foreach (self::slice(self::read($handler, 'renderCallbacks'), $anchor(), $before) as $callback) {
                 if (! $callback instanceof Closure) {
                     continue;
                 }
@@ -112,6 +130,24 @@ final class OriginalHandlerHooks
 
             return null;
         });
+    }
+
+    /**
+     * Callback-urile dinaintea ($before) sau de după ancoră. Fără ancoră (nu se întâmplă): toate, o singură dată.
+     *
+     * @param  array<array-key, mixed> $callbacks
+     * @return list<mixed>
+     */
+    private static function slice(array $callbacks, mixed $anchor, bool $before): array
+    {
+        $callbacks = array_values($callbacks);
+        $index     = $anchor === null ? false : array_search($anchor, $callbacks, true);
+
+        if ($index === false) {
+            return $before ? $callbacks : [];
+        }
+
+        return $before ? array_slice($callbacks, 0, (int) $index) : array_slice($callbacks, (int) $index + 1);
     }
 
     /** @return array<array-key, mixed> */

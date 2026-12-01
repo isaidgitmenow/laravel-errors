@@ -6,12 +6,14 @@ namespace Isaidgitmenow\LaravelErrors\Renderers;
 
 use Illuminate\Foundation\Exceptions\RegisterErrorViewPaths;
 use Illuminate\Http\Request;
+use Illuminate\Support\ViewErrorBag;
 use Illuminate\View\FileViewFinder;
 use Isaidgitmenow\LaravelErrors\Contracts\ExceptionRendererInterface;
 use Isaidgitmenow\LaravelErrors\ExceptionInspector;
 use Isaidgitmenow\LaravelErrors\Support\ErrorPayload;
 use Isaidgitmenow\LaravelErrors\Support\MessageResolver;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Throwable;
 
 /**
@@ -34,6 +36,11 @@ final class WebRenderer implements ExceptionRendererInterface
 
         $data = ErrorPayload::page($e, $status, $message) + [
             'context'  => app()->hasDebugModeEnabled() ? ExceptionInspector::sanitizedContext($e) : [],
+            // Laravel's error views (and pages published from them) expect what Handler::renderHttpException()
+            // passes: $exception (errors::403 prints $exception->getMessage()) and $errors. The exception carries
+            // the PUBLIC message, never the raw one, with the real exception as its previous.
+            'exception' => new HttpException($status, $message, $e),
+            'errors'    => new ViewErrorBag(),
         ];
 
         // 1. App views first (published error pages)

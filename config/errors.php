@@ -204,6 +204,10 @@ return [
     | Framework exceptions that wrap user exceptions. When the OUTER exception
     | is NOT pass-through but the INNER (root cause) IS, the pass-through
     | decision is inherited only for these known wrapper classes.
+    |
+    | They are also the only exceptions that pass a cause's attributes through
+    | (status, message, error code, #[DontReport], #[Audit]...). Any other
+    | exception wrapping an attributed cause is treated as a new error.
     */
     'pass_through_chain_wrappers' => [
         \Illuminate\View\ViewException::class,

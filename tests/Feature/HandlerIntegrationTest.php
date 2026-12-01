@@ -21,7 +21,9 @@ use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\CodedException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\CriticalLevelException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\DelegatingException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\MappedCardDeclinedException;
+use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\MappedNotFoundException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\MappedPaymentException;
+use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\MappedShouldntReportException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\ProtectedReportException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\QuietMappedException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\QuietParentException;
@@ -35,8 +37,9 @@ use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\ThrottledException;
  *
  * @param array<string, bool>  $flags
  * @param array<string, mixed> $config
+ * @param (Closure(ExceptionHandler): void)|null $before
  */
-function wireHandler(array $flags = [], array $config = []): ExceptionHandler
+function wireHandler(array $flags = [], array $config = [], ?Closure $before = null): ExceptionHandler
 {
     config()->set('errors.scan_paths', [dirname(__DIR__) . '/Fixtures/Exceptions']);
     config()->set('errors.integrate_with_laravel', $flags + ['map_http_code' => false, 'dont_report' => false, 'json_decision' => false]);
@@ -49,6 +52,9 @@ function wireHandler(array $flags = [], array $config = []): ExceptionHandler
     ExceptionInspector::flushCache();
 
     $handler = app(ExceptionHandler::class);
+    if ($before !== null) {
+        $before($handler);   // app hooks registered BEFORE ErrorHandler::handle()
+    }
     ErrorHandler::handle(new Exceptions($handler));
 
     return $handler;
@@ -390,5 +396,71 @@ describe('#[Audit] is never suppressed by Laravel-level registrations', function
             ->and($handler->shouldReport(new AuditedThrottledException('x')))->toBeTrue()
             ->and($handler->shouldReport(new ThrottledException('x')))->toBeTrue()
             ->and($handler->shouldReport(new ThrottledException('x')))->toBeFalse();
+    });
+});
+
+// ------------------------------------------------------------------------------------------------ second review regressions
+
+describe('map_http_code keeps Laravel\'s own "never report" rules for the original', function () {
+    it('does not report a mapped exception that implements ShouldntReport', function () {
+        $handler = wireHandler(['map_http_code' => true]);
+        \Illuminate\Support\Facades\Log::spy();
+
+        $handler->report(new MappedShouldntReportException('x'));
+
+        \Illuminate\Support\Facades\Log::shouldNotHaveReceived('warning');
+        \Illuminate\Support\Facades\Log::shouldNotHaveReceived('error');
+    });
+
+    it('does not report a mapped HttpException subclass (Laravel\'s internal dontReport list)', function () {
+        $handler = wireHandler(['map_http_code' => true]);
+        $e       = new MappedNotFoundException('x');
+
+        expect(handlerCall($handler, 'mapException', $e))->toBeInstanceOf(AttributedHttpException::class)
+            ->and(handlerCall($handler, 'shouldntReport', handlerCall($handler, 'mapException', $e)))->toBeTrue();
+    });
+});
+
+describe('map_http_code keeps the order of app hooks registered before ErrorHandler::handle()', function () {
+    it('lets an earlier report() callback typed on the original stop the package pipeline', function () {
+        $packageRan = false;
+        app('events')->listen(\Isaidgitmenow\LaravelErrors\Events\ExceptionReported::class, function () use (&$packageRan) {
+            $packageRan = true;
+        });
+        $handler = wireHandler(['map_http_code' => true], before: function (ExceptionHandler $h) {
+            $h->reportable(fn (MappedPaymentException $e) => false);
+        });
+        \Illuminate\Support\Facades\Log::spy();
+
+        $handler->report(new MappedPaymentException('x'));
+
+        expect($packageRan)->toBeFalse();
+        \Illuminate\Support\Facades\Log::shouldNotHaveReceived('warning');
+    });
+
+    it('renders with an earlier render() callback typed on the original instead of the package', function () {
+        $handler = wireHandler(['map_http_code' => true], before: function (ExceptionHandler $h) {
+            $h->renderable(fn (MappedPaymentException $e, Request $r) => response('app', 418));
+        });
+
+        $response = $handler->render(Request::create('/pay'), new MappedPaymentException('x'));
+
+        expect($response->getStatusCode())->toBe(418)
+            ->and($response->getContent())->toBe('app');
+    });
+
+    it('still runs a later report() callback once, after the package pipeline', function () {
+        $order   = [];
+        app('events')->listen(\Isaidgitmenow\LaravelErrors\Events\ExceptionReported::class, function () use (&$order) {
+            $order[] = 'package';
+        });
+        $handler = wireHandler(['map_http_code' => true]);
+        $handler->reportable(function (MappedPaymentException $e) use (&$order) {
+            $order[] = 'app';
+        });
+
+        $handler->report(new MappedPaymentException('x'));
+
+        expect($order)->toBe(['package', 'app']);
     });
 });

@@ -144,14 +144,27 @@ final class ErrorHandler
         }
 
         // 8. Pipeline-ul pachetului. Contractul report(): true = Laravel loghează; false DOAR pentru #[DontReport].
-        $exceptions->report(fn (Throwable $e): bool => app(ErrorManagerInterface::class)->report($e));
-        $exceptions->render(fn (Throwable $e, Request $req) => app(ErrorManagerInterface::class)->render($e, $req));
+        //    Cu maparea activă, callback-urile report()/render() ale aplicației tipate pe clasa originală sunt
+        //    rulate de câte un pod ÎNAINTE (cele înregistrate înainte de handle()) și unul DUPĂ (restul) pipeline-ul
+        //    pachetului — aceeași ordine ca fără mapare. Ancora e citită la runtime, deci referință, nu valoare.
+        $mapped        = (bool) ($flags['map_http_code'] ?? false);
+        $packageReport = null;
+        $packageRender = null;
+        $reportAnchor  = function () use (&$packageReport): mixed { return $packageReport; };
+        $renderAnchor  = function () use (&$packageRender): mixed { return $packageRender; };
 
-        // 9. Cu maparea activă: callback-urile report()/render() ale aplicației tipate pe clasa originală.
-        //    După pipeline-ul pachetului — aceeași ordine ca fără mapare.
-        if ($flags['map_http_code'] ?? false) {
-            OriginalHandlerHooks::registerReport($exceptions);
-            OriginalHandlerHooks::registerRender($exceptions);
+        if ($mapped) {
+            OriginalHandlerHooks::registerReport($exceptions, $reportAnchor, before: true);
+            OriginalHandlerHooks::registerRender($exceptions, $renderAnchor, before: true);
+        }
+
+        $packageReport = $exceptions->report(fn (Throwable $e): bool => app(ErrorManagerInterface::class)->report($e));
+        $packageRender = fn (Throwable $e, Request $req) => app(ErrorManagerInterface::class)->render($e, $req);
+        $exceptions->render($packageRender);
+
+        if ($mapped) {
+            OriginalHandlerHooks::registerReport($exceptions, $reportAnchor, before: false);
+            OriginalHandlerHooks::registerRender($exceptions, $renderAnchor, before: false);
         }
     }
 

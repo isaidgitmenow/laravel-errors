@@ -6,10 +6,12 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\FileViewFinder;
 use Isaidgitmenow\LaravelErrors\Attributes\DontReport;
 use Isaidgitmenow\LaravelErrors\Attributes\ErrorCode;
 use Isaidgitmenow\LaravelErrors\Attributes\HttpCode;
+use Isaidgitmenow\LaravelErrors\Attributes\TranslatedMessage;
 use Isaidgitmenow\LaravelErrors\Attributes\WithContext;
 use Isaidgitmenow\LaravelErrors\Audit\AuditRecord;
 use Isaidgitmenow\LaravelErrors\Audit\DatabaseAuditSink;
@@ -18,10 +20,14 @@ use Isaidgitmenow\LaravelErrors\Contracts\ErrorReporterInterface;
 use Isaidgitmenow\LaravelErrors\Contracts\ExceptionRendererInterface;
 use Isaidgitmenow\LaravelErrors\Detectors\ApiDetector;
 use Isaidgitmenow\LaravelErrors\ExceptionInspector;
+use Isaidgitmenow\LaravelErrors\Exceptions\AttributedHttpException;
+use Isaidgitmenow\LaravelErrors\Renderers\InertiaRenderer;
 use Isaidgitmenow\LaravelErrors\Renderers\WebRenderer;
 use Isaidgitmenow\LaravelErrors\Support\AttributeCache;
 use Isaidgitmenow\LaravelErrors\Support\AttributeReader;
 use Isaidgitmenow\LaravelErrors\Support\AttributeScanner;
+use Isaidgitmenow\LaravelErrors\Support\AttributedExceptionMapper;
+use Isaidgitmenow\LaravelErrors\Support\CriticalLog;
 use Isaidgitmenow\LaravelErrors\Support\DataSanitizer;
 use Isaidgitmenow\LaravelErrors\Support\Masker;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\MappedPaymentException;
@@ -129,12 +135,22 @@ describe('origin() with several attributed exceptions in the chain', function ()
             ->and(ExceptionInspector::shouldNotReport($e))->toBeFalse();
     });
 
-    it('still skips unattributed wrappers to reach the attributed cause', function () {
+    it('still skips framework wrappers (ViewException) to reach the attributed cause', function () {
         $cause = new CrCardDeclined('declined');
-        $e     = new RuntimeException('wrapper', previous: $cause);
+        $e     = new Illuminate\View\ViewException('wrapper', 0, 1, __FILE__, __LINE__, $cause);
 
         expect(ExceptionInspector::origin($e))->toBe($cause)
-            ->and(ExceptionInspector::httpCode($e))->toBe(402);
+            ->and(ExceptionInspector::httpCode($e))->toBe(402)
+            ->and(ExceptionInspector::shouldNotReport($e))->toBeTrue();
+    });
+
+    it('does not let a #[DontReport] cause silence an unrelated exception that wraps it', function () {
+        $e = new LogicException('ledger out of sync', 0, new CrCardDeclined('declined'));
+
+        expect(ExceptionInspector::shouldNotReport($e))->toBeFalse()
+            ->and(ExceptionInspector::httpCode($e))->toBe(500)
+            ->and(ExceptionInspector::errorCode($e))->toBeNull()
+            ->and(app(ErrorManagerInterface::class)->report($e))->toBeTrue();
     });
 });
 
@@ -224,5 +240,99 @@ describe('web_renderer.prefer_laravel_views on the first error of a process', fu
 
         expect($content)->toContain('Server Error')
             ->and($content)->not->toContain('<h1>500</h1>');   // the package view's markup
+    });
+});
+
+// ---------------------------------------------------------------- second review regressions
+
+#[HttpCode(403)]
+class CrNotOwner extends RuntimeException {}
+
+#[HttpCode(409)]
+#[TranslatedMessage('cr.order_failed', params: ['ref' => 'orderRef'])]
+class CrTranslatedParamFails extends RuntimeException
+{
+    public function orderRef(): string
+    {
+        throw new LogicException('order is null');
+    }
+}
+
+describe('WebRenderer with Laravel\'s error views', function () {
+    it('renders errors::403, which needs $exception, with the public message', function () {
+        $response = (new WebRenderer())->render(new CrNotOwner('You do not own this order.'), Request::create('/'));
+
+        expect($response?->getStatusCode())->toBe(403)
+            ->and((string) $response?->getContent())->toContain('You do not own this order.');
+    });
+});
+
+describe('InertiaRenderer flash loop guard', function () {
+    $sameUrl = fn (string $target, string $current): bool => (new ReflectionMethod(InertiaRenderer::class, 'sameUrl'))
+        ->invoke(null, $target, Request::create($current));
+
+    it('treats a reordered query string as the same page', function () use ($sameUrl) {
+        expect($sameUrl('http://localhost/items?sort=name&page=2', 'http://localhost/items?page=2&sort=name'))->toBeTrue();
+    });
+
+    it('ignores scheme and host (proxies) and a trailing slash', function () use ($sameUrl) {
+        expect($sameUrl('https://shop.test/items/', 'http://10.0.0.5/items'))->toBeTrue();
+    });
+
+    it('still redirects to a different page or query', function () use ($sameUrl) {
+        expect($sameUrl('http://localhost/cart', 'http://localhost/items'))->toBeFalse()
+            ->and($sameUrl('http://localhost/items?page=1', 'http://localhost/items?page=2'))->toBeFalse();
+    });
+});
+
+describe('a #[TranslatedMessage] parameter method that throws', function () {
+    beforeEach(fn () => ExceptionInspector::flushCache());
+
+    it('does not break mapping: the exception is still wrapped with its status', function () {
+        $e = new CrTranslatedParamFails('x');
+
+        $mapped = app(AttributedExceptionMapper::class)->wrap($e);
+
+        expect($mapped)->toBeInstanceOf(AttributedHttpException::class)
+            ->and($mapped->getStatusCode())->toBe(409);
+    });
+});
+
+describe('CriticalLog when the cache store is down', function () {
+    it('still logs, once per window, using an in-process dedupe', function () {
+        Cache::shouldReceive('add')->andThrow(new RuntimeException('redis down'));
+        Log::spy();
+
+        $failure = new RuntimeException('sink failed ' . uniqid());
+        CriticalLog::once('cr test', $failure);
+        CriticalLog::once('cr test', $failure);
+
+        Log::shouldHaveReceived('critical')->once();
+    });
+});
+
+describe('non-finite floats in the context', function () {
+    it('are turned into strings by the sanitizer', function () {
+        expect(DataSanitizer::sanitize(['ratio' => INF, 'neg' => -INF, 'nan' => NAN]))
+            ->toBe(['ratio' => 'INF', 'neg' => '-INF', 'nan' => 'NAN']);
+    });
+
+    it('never lose the audit row in the database sink', function () {
+        $inserted = null;
+        $builder  = Mockery::mock();
+        $builder->shouldReceive('insert')->once()->andReturnUsing(function (array $data) use (&$inserted) {
+            $inserted = $data;
+
+            return true;
+        });
+        DB::shouldReceive('table')->with('cr_audit')->andReturn($builder);
+
+        (new DatabaseAuditSink('cr_audit'))->write(new AuditRecord(
+            errorId: 'id', exceptionClass: 'X', message: 'm', httpStatus: 500, errorCode: null,
+            logLevel: 'error', category: 'general', retention: '7 years',
+            retainUntil: new DateTimeImmutable('+7 years'), context: ['ratio' => INF, 'ok' => 1],
+        ));
+
+        expect(json_decode((string) ($inserted['context'] ?? ''), true))->toBe(['ratio' => 0, 'ok' => 1]);
     });
 });

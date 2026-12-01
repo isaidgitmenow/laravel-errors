@@ -114,12 +114,20 @@ describe('ExceptionInspector', function () {
         expect(ExceptionInspector::rateLimit(new RuntimeException()))->toBeNull();
     });
 
-    it('traverses wrapped exceptions to find attributes on the original', function () {
+    it('traverses framework wrappers (ViewException) to find attributes on the original', function () {
         $original = new PaymentException('original', 0);
-        $wrapped = new RuntimeException('wrapped', 0, $original);
+        $wrapped = new \Illuminate\View\ViewException('wrapped', 0, 1, __FILE__, __LINE__, $original);
 
         expect(ExceptionInspector::httpCode($wrapped))->toBe(402);
         expect(ExceptionInspector::origin($wrapped))->toBe($original);
+    });
+
+    it('does not apply the cause treatment attributes to an unrelated exception that wraps it', function () {
+        $original = new PaymentException('original', 0);
+        $wrapped = new RuntimeException('wrapped', 0, $original);
+
+        expect(ExceptionInspector::httpCode($wrapped))->toBe(500);
+        expect(ExceptionInspector::origin($wrapped))->toBe($original);   // context still comes from the cause
     });
 
     it('uses static cache on second call', function () {

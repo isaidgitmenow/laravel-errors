@@ -38,7 +38,7 @@ composer require isaidgitmenow/laravel-errors
 - **Declarative PHP 8 Attributes**: Configure HTTP codes, reporting rules, rate limiting, and context directly on your exception classes.
 - **Plug-and-Play Frontend Integrations**: Automatically detects the context of the request (**Filament, Livewire, Inertia, API, Web**) and formats the response appropriately so your SPA or Admin panel doesn't break on a 500 error.
 - **Bulletproof Resilience**: Includes a self-healing `try/catch` wrapper so an error in your error handler never causes a White Screen of Death (WSOD).
-- **Deep Attribute Inspection**: Safely traverses Laravel's wrapped exceptions (e.g., `QueryException`, `ViewException`) to find and apply your custom attributes on the original exception.
+- **Deep Attribute Inspection**: Looks through framework wrappers such as Laravel's `ViewException` (configurable via `pass_through_chain_wrappers`) to find and apply your custom attributes on the original exception, while an exception you throw yourself always keeps its own treatment.
 - **Spatie Ignition & Laravel Debugbar Ready**: Seamlessly integrates with local developer tools without breaking production flows.
 - **Xdebug IDE Enrichment**: Push sanitized `#[WithContext]` payloads directly to your IDE as debug notifications.
 - **RFC 9457 Problem Details**: The API Renderer automatically formats errors according to the IETF RFC 9457 standard (Problem Details for HTTP APIs).
@@ -48,7 +48,7 @@ composer require isaidgitmenow/laravel-errors
 - **Anti-Spam Rate Limiting**: Prevent cascading failures from exhausting your error tracker quotas using the `#[RateLimit]` attribute.
 - **Octane Compatible**: Automatically flushes the reflection cache and dynamic state after every request under Swoole / RoadRunner to prevent memory leaks.
 - **Dynamic Pass-Through**: Third-party packages can register exceptions to bypass the pipeline at runtime — no config edits required.
-- **Critical Fallback Logging (`CriticalLog`)**: The package never fails silently. When its own pipeline breaks (a reporter throws, a cache store is down, a `#[ReportTo]` channel is misconfigured), it writes a `critical` line to your default log channel, rate-limited to once per minute per failure.
+- **Critical Fallback Logging (`CriticalLog`)**: The package never fails silently. When its own pipeline breaks (a reporter throws, a cache store is down, a `#[ReportTo]` channel is misconfigured), it writes a `critical` line to your default log channel, rate-limited to once per minute per failure, even while the cache store used for that rate limit is down.
 - **Environment-Specific Reporting**: Restrict `#[ReportTo]` to specific environments (e.g., only send Slack alerts in `production`).
 - **`make:error` Artisan Command**: Scaffold fully decorated exception classes in seconds with `php artisan make:error`.
 - **Static Analysis Ready**: Ships with a `phpstan.neon.dist` pre-configured for [Larastan](https://github.com/larastan/larastan) level 8.
@@ -375,13 +375,17 @@ This release fixes several behaviours that did not match the documentation. Most
 - **`php artisan make:error --type=monitored` generates `#[WithContext(['entityId'])]`.** `#[WithContext]` only ever reports the properties you list; the old stub suggested otherwise.
 - **A reporter that throws no longer stops the others.** The failure is logged once per minute through the package's critical log, and the remaining reporters, `ExceptionReported` and `metrics` still run.
 - **A `#[WithContext]` method that throws no longer stops the report.** The method is skipped and listed under `__context_failed`; reporters (including `AuditReporter`), events and Laravel's log line still run.
-- **In an exception chain, the thrown exception's attributes win.** Before, the deepest attributed cause decided the status, message, error code and `#[DontReport]`. Unattributed wrappers such as `ViewException` are still skipped.
+- **In an exception chain, the thrown exception's attributes win.** Before, the deepest attributed cause decided the status, message, error code and `#[DontReport]`. Only framework wrappers listed in `pass_through_chain_wrappers` (by default `ViewException`) pass a cause's attributes through; any other exception wrapping an attributed cause is a new error (for example a `LogicException` wrapping a `#[DontReport]` exception is reported as a 500).
 - **`web_renderer.prefer_laravel_views` (default `true`) now applies from the first error.** Web errors without an `errors.{status}` app view render Laravel's `errors::{status}` page. Set it to `false` to keep the package page, which shows the public message and the error reference.
 - **`#[Audit]` is never suppressed.** Not by a `#[DontReport]` parent with `integrate_with_laravel.dont_report`, and not by Laravel's native throttle with `#[RateLimit]`.
 - **With `map_http_code`, your Handler hooks see your class again.** `dontReport()`, `dontReportWhen()`, `report()` and `render()` registered for an attributed class are reapplied to the original exception. `level()` and `throttle()` are not; use `#[LogAs]` and `#[RateLimit]`.
 - **`LaravelErrors::addContext()` overrides a detector listed in `errors.contexts`.** Before, the config entry silently won.
 - **Artisan commands no longer fail in production when the attribute cache is missing.** Commands such as `migrate` scan instead; HTTP, Octane and workers still fail fast.
-- **`inertia_mode => 'flash'` no longer redirects in a loop.** When the redirect would land on the failing page or cannot flash, the error page is rendered instead.
+- **`inertia_mode => 'flash'` no longer redirects in a loop.** When the redirect would land on the failing page (compared by path and normalized query) or cannot flash, the error page is rendered instead.
+- **Laravel's `errors::{status}` views get `$exception` and `$errors`.** `errors::403` (and pages published from Laravel's views) no longer crash; `$exception->getMessage()` is the public message.
+- **With `map_http_code`, Laravel's own "never report" rules still apply** to attributed `ShouldntReport` exceptions and `HttpException` subclasses, and hooks registered before `ErrorHandler::handle()` run before the package's pipeline.
+- **A `#[TranslatedMessage]` parameter method that throws no longer breaks reporting and rendering.** The parameter becomes an empty string and the failure is logged once.
+- **`INF`/`NAN` in the context** are stored as the strings `INF`, `-INF` and `NAN`, and never cost an audit row.
 - **Masks are UTF-8 safe.** `#[Sensitive]` masks count characters, invalid UTF-8 in the context is repaired, and the database audit sink never loses a row to a JSON encoding error.
 
 ---

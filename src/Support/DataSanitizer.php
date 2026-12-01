@@ -48,6 +48,7 @@ final class DataSanitizer
                 is_resource($v) || str_starts_with(gettype($v), 'resource') => '[resource]',
                 is_object($v)                         => self::stringify($v),
                 is_string($v)                         => self::string($v),
+                is_float($v) && ! is_finite($v)       => self::nonFinite($v),   // json_encode() refuză INF/NAN
                 default                               => $v,
             };
         }
@@ -67,6 +68,12 @@ final class DataSanitizer
         }
 
         return self::string($s);
+    }
+
+    /** Fără cast (string): PHP 8.5 emite warning la conversia lui NAN. */
+    private static function nonFinite(float $v): string
+    {
+        return is_nan($v) ? 'NAN' : ($v > 0 ? 'INF' : '-INF');
     }
 
     /**

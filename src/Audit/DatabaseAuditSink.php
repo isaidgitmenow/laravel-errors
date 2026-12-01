@@ -15,13 +15,18 @@ final class DatabaseAuditSink implements AuditSink
     public function write(AuditRecord $record): void
     {
         $data = $record->toArray();
-        // INVALID_UTF8_SUBSTITUTE: un byte invalid nu are voie să piardă rândul de audit.
-        // THROW_ON_ERROR: niciodată `false` inserat tăcut într-o coloană json.
-        $data['context'] = json_encode(
+        // INVALID_UTF8_SUBSTITUTE + PARTIAL_OUTPUT_ON_ERROR: o valoare ne-encodabilă (byte invalid, INF/NAN care
+        // n-a trecut prin DataSanitizer) nu are voie să piardă rândul de audit; e înlocuită, nu aruncată.
+        // Ce rămâne ne-recuperabil (adâncime) aruncă: niciodată `false` inserat tăcut într-o coloană json.
+        $context = json_encode(
             $data['context'],
-            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
+            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR,
         );
-        
+        if ($context === false) {
+            throw new \JsonException('Audit context could not be encoded: ' . json_last_error_msg());
+        }
+        $data['context'] = $context;
+
         DB::table($this->table)->insert($data);
     }
 }

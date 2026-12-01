@@ -36,21 +36,29 @@ final class AttributedExceptionMapper
             return $this->wrappers[$e];
         }
 
-        $status  = ExceptionInspector::httpCode($e);
-        $message = MessageResolver::public($e, $status, (array) $this->config->get('errors', []));
-        $headers = [];
+        // Rulează în Handler::mapException(), ÎNAINTE de orice try al pachetului: o eroare aici (cache, mesaj tradus,
+        // atribut invalid) ar înlocui excepția reală atât la report cât și la render. Eșec → excepția nemapată.
+        try {
+            $status  = ExceptionInspector::httpCode($e);
+            $message = MessageResolver::public($e, $status, (array) $this->config->get('errors', []));
+            $headers = [];
 
-        if (($retry = ExceptionInspector::retryAfter($e)) !== null) {
-            $headers['Retry-After'] = (string) $retry;
+            if (($retry = ExceptionInspector::retryAfter($e)) !== null) {
+                $headers['Retry-After'] = (string) $retry;
+            }
+
+            $suppress = ExceptionInspector::shouldNotReport($e) && ExceptionInspector::audit($e) === null;
+
+            $class = $suppress
+                ? SuppressedAttributedHttpException::class
+                : AttributedHttpException::classForLevel(ExceptionInspector::logLevel($e));
+
+            return $this->wrappers[$e] = new $class($status, $message, $e, $headers);
+        } catch (Throwable $failure) {
+            CriticalLog::once('laravel-errors exception mapping failed', $failure, ['for' => $e::class]);
+
+            return $e;
         }
-
-        $suppress = ExceptionInspector::shouldNotReport($e) && ExceptionInspector::audit($e) === null;
-
-        $class = $suppress
-            ? SuppressedAttributedHttpException::class
-            : AttributedHttpException::classForLevel(ExceptionInspector::logLevel($e));
-
-        return $this->wrappers[$e] = new $class($status, $message, $e, $headers);
     }
 
     public function flush(): void

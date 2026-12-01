@@ -25,7 +25,7 @@ The package uses a Strategy Pipeline to automatically identify the request type 
 
 ### 🌐 Standard Web Requests
 - **`WebDetector`**: The fallback detector that always returns `true` if no other context matched.
-- **`WebRenderer`**: Resolves views in priority order: first `errors.{$status}` (application published views), then `errors::{$status}` (Laravel standard error views) and `laravel-errors::error` (packaged template), in that order unless `web_renderer.prefer_laravel_views` is `false`. If none exist, returns `null` to let Laravel handle it natively. The renderer registers Laravel's `errors::` view namespace itself when nothing has yet (Laravel only does it later, while rendering an HTTP exception), so the order holds from the first error of a process.
+- **`WebRenderer`**: Resolves views in priority order: first `errors.{$status}` (application published views), then `errors::{$status}` (Laravel standard error views) and `laravel-errors::error` (packaged template), in that order unless `web_renderer.prefer_laravel_views` is `false`. If none exist, returns `null` to let Laravel handle it natively. The renderer registers Laravel's `errors::` view namespace itself when nothing has yet (Laravel only does it later, while rendering an HTTP exception), so the order holds from the first error of a process. Like Laravel, it passes `$exception` (an `HttpException` carrying the **public** message, with your exception as its previous) and `$errors` to `errors.{status}` and `errors::{status}` views, so Laravel's `errors::403` page and pages published from it work.
 
 ---
 
@@ -386,7 +386,7 @@ In this mode, the renderer redirects back with a standard 302 redirect (`back()-
 
 It falls back to `page` mode (rendering `inertia_error_component` with the error status) instead of redirecting when:
 
-- the request is a `GET` and "back" is the failing URL itself (for example a direct visit with no referer), which would redirect in a loop;
+- the request is a `GET` and "back" is the failing URL itself (for example a direct visit with no referer), which would redirect in a loop. URLs are compared by path and normalized query string, ignoring scheme, host, a trailing slash and the order of query parameters;
 - the redirect cannot flash data (no session on the route).
 
 ```php

@@ -165,7 +165,9 @@ Once an exception is mapped, Laravel's Handler sees the wrapper, not your class.
 })
 ```
 
-`report()` and `render()` callbacks keep the order they would have without mapping: they run after the package's own pipeline, and a render callback is only reached when the package renders nothing (for example when it yields to Ignition in debug mode).
+`report()` and `render()` callbacks keep the order they would have without mapping. Callbacks registered **before** `ErrorHandler::handle()` run before the package's pipeline (a `report()` callback returning `false` stops it, a `render()` callback's response wins). Callbacks registered **after** it run after the pipeline, so a render callback there is only reached when the package renders nothing (for example when it yields to Ignition in debug mode).
+
+Laravel's own "never report" rules still apply to the original class: an attributed exception that implements `ShouldntReport`, or that Laravel ignores internally (for example a subclass of Symfony's `HttpException`), is not reported after mapping either.
 
 Two hooks are **not** forwarded: `level()` and `throttle()` registered for the original class do not match the wrapper. Declare them on the class instead with `#[LogAs]` and `#[RateLimit]`.
 
