@@ -221,14 +221,14 @@ describe('Sentry AttributesEventProcessor', function () {
         expect((new AttributesEventProcessor())($original, null)->getTags())->toBe([]);
     });
 
-    it('returns the event undecorated and logs once when decoration fails', function () {
+    it('still decorates the event and logs once when a #[WithContext] method fails', function () {
         Log::spy();
 
         $event = (new AttributesEventProcessor())(Event::createEvent(), EventHint::fromArray(['exception' => new ContextMethodFails()]));
 
         expect($event)->toBeInstanceOf(Event::class);
         Log::shouldHaveReceived('critical')->once()
-            ->withArgs(fn (string $message) => str_contains($message, 'sentry event processor failed'));
+            ->withArgs(fn (string $message) => str_contains($message, '#[WithContext] method failed'));
     });
 
     it('is registered as a global event processor when the Sentry hub is bound', function () {

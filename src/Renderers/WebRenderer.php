@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Isaidgitmenow\LaravelErrors\Renderers;
 
+use Illuminate\Foundation\Exceptions\RegisterErrorViewPaths;
 use Illuminate\Http\Request;
+use Illuminate\View\FileViewFinder;
 use Isaidgitmenow\LaravelErrors\Contracts\ExceptionRendererInterface;
 use Isaidgitmenow\LaravelErrors\ExceptionInspector;
 use Isaidgitmenow\LaravelErrors\Support\ErrorPayload;
@@ -39,7 +41,15 @@ final class WebRenderer implements ExceptionRendererInterface
             return response()->view("errors.{$status}", $data, $status);
         }
 
-        // 2-3. Laravel's default error views (after Handler::registerErrorViewPaths()) and the package view.
+        // 2-3. Laravel's default error views and the package view. Laravel registers the errors:: namespace only
+        // inside Handler::renderHttpException(), which runs AFTER this callback, so register it here when missing.
+        // Otherwise prefer_laravel_views would depend on whether an earlier HTTP error in the process did it.
+        // An existing registration (Laravel's own, or the app's) is left alone.
+        $finder = view()->getFinder();
+        if (! $finder instanceof FileViewFinder || ! isset($finder->getHints()['errors'])) {
+            (new RegisterErrorViewPaths())();
+        }
+
         $candidates = ["errors::{$status}", 'laravel-errors::error'];
         if (! ($this->config['web_renderer']['prefer_laravel_views'] ?? true)) {
             $candidates = array_reverse($candidates);

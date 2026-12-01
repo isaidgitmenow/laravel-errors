@@ -306,9 +306,11 @@ Once cached, `AttributeCache` loads the pre-compiled file directly without scann
 
 ### The cache in production
 
-When any `integrate_with_laravel` flag is enabled, `bootstrap/cache/errors.php` is **required** in production. If it is missing or was written by an older version of the package, HTTP requests, Octane workers, queue workers and the scheduler fail at boot with an `InvalidConfigurationException` telling you to run `errors:cache`. This is intentional: a forgotten deploy step should be loud.
+When any `integrate_with_laravel` flag is enabled, `bootstrap/cache/errors.php` is **required** in production for the processes that serve traffic or jobs. If it is missing or was written by an older version of the package, HTTP requests, Octane, `queue:work`/`queue:listen`, Horizon, `schedule:run`/`schedule:work`, Reverb and Pulse workers fail at boot with an `InvalidConfigurationException` telling you to run `errors:cache`. This is intentional: a forgotten deploy step should be loud.
 
-The commands that build or clear caches still run without the file, so the deploy can fix itself: `errors:cache`, `errors:clear`, `errors:doctor`, `optimize`, `optimize:clear`, `package:discover`, `clear-compiled`, `config:cache`/`config:clear`, `cache:clear`, `route:cache`/`route:clear`, `view:cache`/`view:clear`, `event:cache`/`event:clear`, `vendor:publish`, `list`, `help`, `about`, `env`, `down` and `up`. Run `php artisan optimize` (or `errors:cache`) **before** other commands such as `migrate` in your deploy script.
+The commands that build or clear caches still run without the file, so the deploy can fix itself: `errors:cache`, `errors:clear`, `errors:doctor`, `optimize`, `optimize:clear`, `package:discover`, `clear-compiled`, `config:cache`/`config:clear`, `cache:clear`, `route:cache`/`route:clear`, `view:cache`/`view:clear`, `event:cache`/`event:clear`, `vendor:publish`, `list`, `help`, `about`, `env`, `down` and `up`. They run without attributes.
+
+Every other artisan command (`migrate`, `tinker`, `storage:link`, `filament:upgrade`, your own commands...) also runs without the file: it scans `scan_paths` like in development, so a deploy script that runs `migrate` before `optimize` (or the first command after a package upgrade) does not abort. Running `php artisan optimize` (or `errors:cache`) first is still recommended, since reading the cache is faster than scanning.
 
 Outside production, nothing is required: the package scans `scan_paths` and memoizes the result in your default cache store. The memo is invalidated when a file in `scan_paths` changes, or when a parent class of a scanned exception changes (attributes are inherited), even if that parent lives outside `scan_paths`.
 

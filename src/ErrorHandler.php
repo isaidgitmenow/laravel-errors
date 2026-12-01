@@ -17,6 +17,7 @@ use Isaidgitmenow\LaravelErrors\Support\AttributedExceptionMapper;
 use Isaidgitmenow\LaravelErrors\Support\CriticalLog;
 use Isaidgitmenow\LaravelErrors\Support\ErrorIdentity;
 use Isaidgitmenow\LaravelErrors\Support\HandlerSlots;
+use Isaidgitmenow\LaravelErrors\Support\OriginalHandlerHooks;
 use Isaidgitmenow\LaravelErrors\Support\RateLimitKey;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
@@ -46,7 +47,8 @@ final class ErrorHandler
         }
 
         // 2. #[DontReport]. Mapate → SuppressedAttributedHttpException implements ShouldntReport (nativ).
-        //    Nemapate → dontReport([...]). Clasele cu #[Audit] sunt EXCLUSE: pipeline-ul nostru trebuie să ruleze.
+        //    Nemapate → dontReportWhen() pe lista claselor, verificat PER INSTANȚĂ: o subclasă cu #[Audit] a unui
+        //    părinte #[DontReport] trebuie să ajungă în pipeline-ul nostru (dontReport([...]) ar suprima-o prin instanceof).
         if ($flags['dont_report'] ?? false) {
             $mapped = ($flags['map_http_code'] ?? false)
                 ? array_flip($cache->classesWith('http_code', 'translated_message', 'error_code'))
@@ -61,8 +63,21 @@ final class ErrorHandler
                 $plain[] = $class;
             }
             if ($plain !== []) {
-                $exceptions->dontReport($plain);
+                $exceptions->dontReportWhen(static function (Throwable $e) use ($plain): bool {
+                    foreach ($plain as $class) {
+                        if ($e instanceof $class) {
+                            return ExceptionInspector::audit($e) === null;
+                        }
+                    }
+
+                    return false;
+                });
             }
+        }
+
+        // 2b. Cu maparea activă, Handler-ul vede wrapper-ul: dontReport/dontReportWhen ale aplicației se reaplică pe original.
+        if ($flags['map_http_code'] ?? false) {
+            OriginalHandlerHooks::registerDontReport($exceptions);
         }
 
         // 3. Nivelul de log. Pe familia de wrapper-e (o singură dată, indiferent câte clase există)
@@ -103,11 +118,13 @@ final class ErrorHandler
 
         // 5. throttle() nativ — DOAR în producție: rulează în shouldntReport() și când se declanșează
         //    nu mai rulează NICIUN reporter (nici Debugbar/Xdebug). Fail-open garantat de Laravel (rescue).
+        //    Clasele cu #[Audit] NU sunt limitate aici: AuditReporter nu e niciodată rate-limitat, iar celelalte
+        //    reportere ale lor rămân limitate de RateLimitedReporter.
         if (app()->isProduction() && ($config['native_throttle'] ?? true)) {
             $exceptions->throttle(function (Throwable $e) {
                 $limit = ExceptionInspector::rateLimit($e);
 
-                return $limit === null
+                return $limit === null || ExceptionInspector::audit($e) !== null
                     ? null
                     : Limit::perMinutes($limit->intervalInMinutes, $limit->max)
                         ->by(RateLimitKey::for($e, $limit->by, 'laravel'));
@@ -129,6 +146,13 @@ final class ErrorHandler
         // 8. Pipeline-ul pachetului. Contractul report(): true = Laravel loghează; false DOAR pentru #[DontReport].
         $exceptions->report(fn (Throwable $e): bool => app(ErrorManagerInterface::class)->report($e));
         $exceptions->render(fn (Throwable $e, Request $req) => app(ErrorManagerInterface::class)->render($e, $req));
+
+        // 9. Cu maparea activă: callback-urile report()/render() ale aplicației tipate pe clasa originală.
+        //    După pipeline-ul pachetului — aceeași ordine ca fără mapare.
+        if ($flags['map_http_code'] ?? false) {
+            OriginalHandlerHooks::registerReport($exceptions);
+            OriginalHandlerHooks::registerRender($exceptions);
+        }
     }
 
     private static function depth(string $class): int

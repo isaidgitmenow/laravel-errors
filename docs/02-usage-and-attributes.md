@@ -110,6 +110,13 @@ Instead of writing logic inside your exception classes or the global handler, yo
 > class DuplicatePaymentException extends PaymentException {}  // 409
 > ```
 
+> [!NOTE]
+> **In an exception chain, the thrown exception wins.** The package walks `getPrevious()` from the exception you threw and uses the **first** one that carries attributes. Exceptions without attributes (for example Laravel's `ViewException`) are skipped, so the attributed cause underneath still applies. When you wrap an attributed exception in another attributed exception, the outer one decides the status, message, error code, log level and `#[DontReport]`:
+>
+> ```php
+> throw new OrderFailedException('Order failed', previous: $cardDeclined);   // OrderFailedException's attributes apply
+> ```
+
 ### `#[HttpCode(int $code)]`
 Defines the HTTP status code returned to the client.
 
@@ -177,6 +184,8 @@ The `sensitive` map masks values by key:
 
 `#[Sensitive]` on a property takes precedence over a class-level mask for that property.
 
+If a `#[WithContext]` method throws (a `null` relation, an unreachable API), the package skips that method, logs the failure once per minute through its critical log, and lists the method under the `__context_failed` key. The rest of the context, every reporter (including `AuditReporter`) and Laravel's own log line still run.
+
 ```php
 use Isaidgitmenow\LaravelErrors\Attributes\WithContext;
 
@@ -218,7 +227,7 @@ Protects your error trackers from being flooded (e.g., when a database goes down
 
 `$by` decides what counts as "the same error": `'location'` (class + file + line, the default), `'class'`, `'message'` (class + message) or `'code'` (the `#[ErrorCode]`, falling back to the class).
 
-`$by` decides what counts as "the same error": `'location'` (class + file + line, the default), `'class'`, `'message'` (class + message) or `'code'` (the `#[ErrorCode]`, falling back to the class).
+On an `#[Audit]` exception, `#[RateLimit]` limits the other reporters but never the audit trail: `AuditReporter` is not rate-limited, and Laravel's native `throttle()` is not registered for audited classes.
 
 ```php
 use Isaidgitmenow\LaravelErrors\Attributes\RateLimit;
@@ -236,6 +245,8 @@ use Isaidgitmenow\LaravelErrors\Attributes\Audit;
 #[Audit(retention: '7 years', category: 'billing')]
 class PaymentFailedException extends \Exception {}
 ```
+
+An audited exception is always audited, even when something else says not to report it: `#[DontReport]` on the class or on a parent class (also with `integrate_with_laravel.dont_report`), or `#[RateLimit]` (also with `native_throttle`). Only the audit runs for a `#[DontReport]` + `#[Audit]` exception; the other reporters and Laravel's log line stay silent.
 
 ### `#[ErrorCode(string $code, ?string $type = null, ?string $title = null)]`
 Defines a specific, RFC 9457 compliant error code (must be `SCREAMING_SNAKE_CASE`, 3–64 chars). `$type` and `$title` are optional; if omitted, type defaults to `{type_base_url}/{kebab-code}` and title defaults to humanized code title.
@@ -259,6 +270,8 @@ class SecurityBreachException extends \Exception {}
 
 ### `#[Sensitive(string $mask = 'full')]`
 Used on public properties inside the exception class to automatically mask their value before they are logged or added to the context. Supported masks: `full` (the default, outputs `[REDACTED]`), `first_last` (`j***n`), `last4` (`****1234`), `email` (`j***@example.com`), `hash` (`hmac:` + 12 hex chars of an HMAC-SHA256 keyed with your `APP_KEY`), and `length` (`[REDACTED:16]`). Any other value throws when the attribute is read.
+
+Masks count characters, not bytes, so multibyte values (`ștefan@x.ro` → `ș***@x.ro`) stay valid UTF-8. Context values that are not valid UTF-8 are repaired (invalid bytes become `U+FFFD`) before they reach logs, the audit sink or a JSON response.
 
 ```php
 use Isaidgitmenow\LaravelErrors\Attributes\Sensitive;

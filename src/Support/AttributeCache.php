@@ -12,8 +12,10 @@ use Isaidgitmenow\LaravelErrors\Exceptions\InvalidConfigurationException;
 /**
  * Sursa unică pentru „ce clase au ce atribute".
  *
- * Producție:      bootstrap/cache/errors.php (scris de errors:cache). Lipsa lui + maparea activă = excepție la boot,
- *                 cu excepția comenzilor de mentenanță a cache-ului (errors:cache, optimize, package:discover...).
+ * Producție:      bootstrap/cache/errors.php (scris de errors:cache). Lipsa lui + maparea activă = excepție la boot
+ *                 pentru HTTP și procesele long-running (queue:work, horizon, schedule:work, octane...).
+ *                 Comenzile de mentenanță a cache-ului (errors:cache, optimize...) primesc []; orice altă comandă
+ *                 artisan (migrate, tinker, storage:link...) scanează, ca deploy-ul să nu se oprească.
  * Non-producție:  scanare la boot, memoizată în cache-ul default pe max(filemtime) al căilor scanate și al
  *                 claselor părinte (modelul DiscoverEvents din Laravel; nu scriem în bootstrap/cache automat).
  * Orice clasă necunoscută (vendor): reflecție directă prin AttributeReader, memoizată per proces.
@@ -111,11 +113,23 @@ final class AttributeCache
         }
 
         if ($this->app->isProduction()) {
-            $flags = (array) ($this->config['integrate_with_laravel'] ?? []);
+            $flags   = (array) ($this->config['integrate_with_laravel'] ?? []);
+            $command = $this->artisanCommand();
+
             // Comenzile care construiesc/șterg cache-ul (errors:cache, optimize, package:discover...) nu au voie să moară
             // aici — s-ar bloca exact comanda care repară lipsa fișierului. Nu au nevoie de atribute: primesc [].
-            // Orice alt proces (HTTP, Octane, queue:work, schedule) eșuează zgomotos, ca înainte.
-            if (in_array(true, $flags, true) && ! $this->isCacheMaintenanceCommand()) {
+            if ($command !== false && ($command === null || in_array($command, self::CACHE_MAINTENANCE_COMMANDS, true))) {
+                return [];
+            }
+
+            if (in_array(true, $flags, true)) {
+                // Comenzile artisan obișnuite (migrate, tinker, storage:link...) rulează înainte de `optimize` în
+                // deploy și după un upgrade al pachetului: scanează, nu opresc deploy-ul.
+                if ($command !== false && ! in_array($command, self::WORKER_COMMANDS, true)) {
+                    return $this->scan();
+                }
+
+                // HTTP, Octane și workerii (queue:work, horizon, schedule) eșuează zgomotos.
                 $why = ($stale ?? false) ? 'has an old version' : 'is missing';
                 throw new InvalidConfigurationException(
                     "laravel-errors: integrate_with_laravel is enabled but bootstrap/cache/errors.php {$why}. "
@@ -126,6 +140,12 @@ final class AttributeCache
             return [];
         }
 
+        return $this->scan();
+    }
+
+    /** @return array<class-string, array<string, mixed>> */
+    private function scan(): array
+    {
         // non-producție: scanare memoizată pe mtime; dacă store-ul e picat, scanăm nememoizat — nu murim în calea de eroare.
         // Atributele se moștenesc, deci și clasele părinte din AFARA scan_paths invalidează memo-ul (ancestors).
         $paths = $this->scanner->resolvePaths((array) ($this->config['scan_paths'] ?? []));
@@ -160,15 +180,29 @@ final class AttributeCache
         'vendor:publish', 'list', 'help', 'about', 'env', 'down', 'up',
     ];
 
-    private function isCacheMaintenanceCommand(): bool
+    /** Procese long-running: servesc trafic/job-uri, deci în producție cer cache-ul, ca HTTP. */
+    private const WORKER_COMMANDS = [
+        'queue:work', 'queue:listen', 'horizon', 'horizon:work', 'horizon:supervisor',
+        'schedule:run', 'schedule:work', 'octane:start', 'octane:frankenphp', 'octane:roadrunner',
+        'octane:swoole', 'reverb:start', 'pulse:work', 'pulse:check',
+    ];
+
+    /**
+     * Comanda artisan curentă: string, null pentru `php artisan` fără argument (→ list),
+     * false când procesul nu e o comandă artisan (HTTP, worker Octane, PHPUnit...).
+     */
+    private function artisanCommand(): string|null|false
     {
         if (! $this->app->runningInConsole()) {
             return false;
         }
 
-        $command = (new \Symfony\Component\Console\Input\ArgvInput())->getFirstArgument();
+        $script = (string) ($_SERVER['argv'][0] ?? '');
+        if (basename($script) !== 'artisan') {
+            return false;
+        }
 
-        return $command === null || in_array($command, self::CACHE_MAINTENANCE_COMMANDS, true);   // null = `php artisan` → list
+        return (new \Symfony\Component\Console\Input\ArgvInput())->getFirstArgument();
     }
 
     /**

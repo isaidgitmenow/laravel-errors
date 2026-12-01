@@ -162,7 +162,7 @@ describe('package view namespace', function () {
     });
 
     it('renders the package page for an attributed exception and escapes the message once', function () {
-        $response = (new WebRenderer())->render(new RfPaymentException('Tom & Jerry'), Request::create('/'));
+        $response = (new WebRenderer(['web_renderer' => ['prefer_laravel_views' => false]]))->render(new RfPaymentException('Tom & Jerry'), Request::create('/'));
 
         expect($response?->getStatusCode())->toBe(402)
             ->and($response?->getContent())->toContain('<p>Tom &amp; Jerry</p>')

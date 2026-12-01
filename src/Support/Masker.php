@@ -20,13 +20,19 @@ final class Masker
 
         $s = (string) $value;
 
+        // Pe caractere, nu pe bytes: tăierea unui caracter multibyte (ș, é, emoji) produce UTF-8 invalid,
+        // iar json_encode() din sink-ul de audit / răspunsul API eșuează.
+        $len = mb_strlen($s, 'UTF-8');
+
         return match ($mask) {
-            'last4'      => strlen($s) > 4 ? str_repeat('*', 4) . substr($s, -4) : str_repeat('*', strlen($s)),
-            'first_last' => strlen($s) > 2 ? $s[0] . str_repeat('*', 3) . $s[-1] : str_repeat('*', strlen($s)),
+            'last4'      => $len > 4 ? str_repeat('*', 4) . mb_substr($s, -4, null, 'UTF-8') : str_repeat('*', $len),
+            'first_last' => $len > 2
+                ? mb_substr($s, 0, 1, 'UTF-8') . str_repeat('*', 3) . mb_substr($s, -1, null, 'UTF-8')
+                : str_repeat('*', $len),
             'email'      => self::email($s),
             // HMAC, nu sha256 simplu: IBAN/CNP/PAN au spații mici cu checksum → brute-force-abile cu un dicționar.
             'hash'       => 'hmac:' . substr(hash_hmac('sha256', $s, (string) config('app.key')), 0, 12),
-            'length'     => '[REDACTED:' . strlen($s) . ']',
+            'length'     => '[REDACTED:' . $len . ']',
             default      => self::REDACTED,
         };
     }
@@ -38,6 +44,6 @@ final class Masker
             return self::REDACTED;
         }
 
-        return $s[0] . '***' . substr($s, $at);
+        return mb_substr($s, 0, 1, 'UTF-8') . '***' . substr($s, $at);   // $at = offset de byte al lui '@' (ASCII): sigur
     }
 }

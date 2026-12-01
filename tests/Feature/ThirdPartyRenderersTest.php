@@ -116,7 +116,7 @@ describe('WebRenderer', function () {
         // Register the package view namespace so view()->exists('laravel-errors::error') works
         view()->addNamespace('laravel-errors', realpath(__DIR__ . '/../../resources/views'));
 
-        $renderer = new WebRenderer();
+        $renderer = new WebRenderer(['web_renderer' => ['prefer_laravel_views' => false]]);
         $request = Request::create('/', 'GET');
         $response = $renderer->render(new \RuntimeException('Web fail'), $request);
 

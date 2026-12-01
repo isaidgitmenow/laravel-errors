@@ -374,6 +374,15 @@ This release fixes several behaviours that did not match the documentation. Most
 - **`errors:doctor` and `errors:cache` fail on invalid attributes** (for example `#[HttpCode(200)]`) instead of silently skipping the class.
 - **`php artisan make:error --type=monitored` generates `#[WithContext(['entityId'])]`.** `#[WithContext]` only ever reports the properties you list; the old stub suggested otherwise.
 - **A reporter that throws no longer stops the others.** The failure is logged once per minute through the package's critical log, and the remaining reporters, `ExceptionReported` and `metrics` still run.
+- **A `#[WithContext]` method that throws no longer stops the report.** The method is skipped and listed under `__context_failed`; reporters (including `AuditReporter`), events and Laravel's log line still run.
+- **In an exception chain, the thrown exception's attributes win.** Before, the deepest attributed cause decided the status, message, error code and `#[DontReport]`. Unattributed wrappers such as `ViewException` are still skipped.
+- **`web_renderer.prefer_laravel_views` (default `true`) now applies from the first error.** Web errors without an `errors.{status}` app view render Laravel's `errors::{status}` page. Set it to `false` to keep the package page, which shows the public message and the error reference.
+- **`#[Audit]` is never suppressed.** Not by a `#[DontReport]` parent with `integrate_with_laravel.dont_report`, and not by Laravel's native throttle with `#[RateLimit]`.
+- **With `map_http_code`, your Handler hooks see your class again.** `dontReport()`, `dontReportWhen()`, `report()` and `render()` registered for an attributed class are reapplied to the original exception. `level()` and `throttle()` are not; use `#[LogAs]` and `#[RateLimit]`.
+- **`LaravelErrors::addContext()` overrides a detector listed in `errors.contexts`.** Before, the config entry silently won.
+- **Artisan commands no longer fail in production when the attribute cache is missing.** Commands such as `migrate` scan instead; HTTP, Octane and workers still fail fast.
+- **`inertia_mode => 'flash'` no longer redirects in a loop.** When the redirect would land on the failing page or cannot flash, the error page is rendered instead.
+- **Masks are UTF-8 safe.** `#[Sensitive]` masks count characters, invalid UTF-8 in the context is repaired, and the database audit sink never loses a row to a JSON encoding error.
 
 ---
 ## 🧪 Testing

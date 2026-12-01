@@ -17,7 +17,7 @@ The package uses a Strategy Pipeline to automatically identify the request type 
 
 ### ⚛️ Inertia.js (Vue/React/Svelte)
 - **`InertiaDetector`**: Matches requests carrying the `X-Inertia` header. Implements `InteractiveContextDetector`, which tells the `ErrorManager` to keep control even in debug mode (instead of yielding to Ignition).
-- **`InertiaRenderer`**: Depending on your `inertia_mode` config (`page` by default, or `flash`), it either renders a dedicated error component via `Inertia::render()` or redirects back with error data in session flash via `back()->with('error', $payload)`. `'redirect'` is an alias for `'page'`; `'respond'` is a deprecated alias for `'page'`.
+- **`InertiaRenderer`**: Depending on your `inertia_mode` config (`page` by default, or `flash`), it either renders a dedicated error component via `Inertia::render()` or redirects back with error data in session flash via `back()->with('error', $payload)`. In `flash` mode it renders the error page instead when the redirect would loop (a failing `GET` whose previous URL is itself) or cannot carry the flash (no session). `'redirect'` is an alias for `'page'`; `'respond'` is a deprecated alias for `'page'`.
 
 ### 🔌 API Requests
 - **`ApiDetector`**: Matches requests where `expectsJson()` is true, paths under one of the `api_prefixes` (default `api/*`), or whatever your `LaravelErrors::renderJsonWhen()` callbacks decide.
@@ -25,7 +25,7 @@ The package uses a Strategy Pipeline to automatically identify the request type 
 
 ### 🌐 Standard Web Requests
 - **`WebDetector`**: The fallback detector that always returns `true` if no other context matched.
-- **`WebRenderer`**: Resolves views in priority order: first `errors.{$status}` (application published views), then `errors::{$status}` (Laravel standard error views) and `laravel-errors::error` (packaged template), in that order unless `web_renderer.prefer_laravel_views` is `false`. If none exist, returns `null` to let Laravel handle it natively.
+- **`WebRenderer`**: Resolves views in priority order: first `errors.{$status}` (application published views), then `errors::{$status}` (Laravel standard error views) and `laravel-errors::error` (packaged template), in that order unless `web_renderer.prefer_laravel_views` is `false`. If none exist, returns `null` to let Laravel handle it natively. The renderer registers Laravel's `errors::` view namespace itself when nothing has yet (Laravel only does it later, while rendering an HTTP exception), so the order holds from the first error of a process.
 
 ---
 
@@ -382,7 +382,12 @@ defineProps({
 
 ### Mode 2: `flash` (Redirect Back with Flash Data)
 
-In this mode, the renderer redirects back with a standard 302 redirect (`back()->with('error', $payload)`), preserving the user's form inputs:
+In this mode, the renderer redirects back with a standard 302 redirect (`back()->with('error', $payload)`), preserving the user's form inputs.
+
+It falls back to `page` mode (rendering `inertia_error_component` with the error status) instead of redirecting when:
+
+- the request is a `GET` and "back" is the failing URL itself (for example a direct visit with no referer), which would redirect in a loop;
+- the redirect cannot flash data (no session on the route).
 
 ```php
 // config/errors.php

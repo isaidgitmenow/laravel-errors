@@ -47,7 +47,7 @@ final class DataSanitizer
                 $v instanceof \Closure                => '[Closure]',
                 is_resource($v) || str_starts_with(gettype($v), 'resource') => '[resource]',
                 is_object($v)                         => self::stringify($v),
-                is_string($v) && strlen($v) > self::MAX_STRING => substr($v, 0, self::MAX_STRING) . '…[truncated]',
+                is_string($v)                         => self::string($v),
                 default                               => $v,
             };
         }
@@ -66,7 +66,20 @@ final class DataSanitizer
             return '[' . $v::class . ']';
         }
 
-        return strlen($s) > self::MAX_STRING ? substr($s, 0, self::MAX_STRING) . '…[truncated]' : $s;
+        return self::string($s);
+    }
+
+    /**
+     * UTF-8 valid garantat: secvențele invalide devin U+FFFD, iar trunchierea (pe bytes, ca buget) nu taie
+     * un caracter în două (mb_strcut). Altfel json_encode() eșuează în sink-ul de audit și în răspunsul API.
+     */
+    private static function string(string $s): string
+    {
+        if (! mb_check_encoding($s, 'UTF-8')) {
+            $s = mb_scrub($s, 'UTF-8');
+        }
+
+        return strlen($s) > self::MAX_STRING ? mb_strcut($s, 0, self::MAX_STRING, 'UTF-8') . '…[truncated]' : $s;
     }
 
     /** @param array<array-key, string> $sensitiveKeys */

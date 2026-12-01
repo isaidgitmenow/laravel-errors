@@ -140,6 +140,44 @@ This pattern works for any pass-through exception you want to decorate. `HttpRes
 
 ---
 
+## 🔗 Integrating with Laravel's Handler (`integrate_with_laravel`)
+
+`ErrorHandler::handle()` always routes reporting and rendering through the package. The `integrate_with_laravel` flags in `config/errors.php` additionally translate attributes into Laravel's own Handler registrations:
+
+| Flag | What it registers |
+|---|---|
+| `map_http_code` | A `map()` per attributed class (`#[HttpCode]`, `#[TranslatedMessage]` or `#[ErrorCode]`) that turns the exception into an `AttributedHttpException` carrying the status, public message and headers. |
+| `dont_report` | A `dontReportWhen()` check for `#[DontReport]` classes that are not mapped (mapped ones use a `ShouldntReport` wrapper). |
+| `json_decision` | `shouldRenderJsonWhen()` through `HandlerSlots` and `api_prefixes`. |
+
+### `map_http_code` and your own Handler hooks
+
+Once an exception is mapped, Laravel's Handler sees the wrapper, not your class. The package reapplies your hooks to the original exception, so these keep working with the class you wrote them for:
+
+```php
+->withExceptions(function (Exceptions $exceptions) {
+    ErrorHandler::handle($exceptions);
+
+    $exceptions->dontReport([PaymentFailed::class]);                               // checked against the original
+    $exceptions->dontReportWhen(fn (Throwable $e) => $e instanceof PaymentFailed);  // called with the original
+    $exceptions->report(fn (PaymentFailed $e) => Slack::send($e->getMessage()));    // receives the original
+    $exceptions->render(fn (PaymentFailed $e, Request $r) => response('...', 402)); // receives the original
+})
+```
+
+`report()` and `render()` callbacks keep the order they would have without mapping: they run after the package's own pipeline, and a render callback is only reached when the package renders nothing (for example when it yields to Ignition in debug mode).
+
+Two hooks are **not** forwarded: `level()` and `throttle()` registered for the original class do not match the wrapper. Declare them on the class instead with `#[LogAs]` and `#[RateLimit]`.
+
+### `#[Audit]` always reaches the pipeline
+
+Laravel-level suppression never drops an audit record:
+
+- With `dont_report`, a subclass carrying `#[Audit]` under a `#[DontReport]` parent is still passed to the package, which runs only `AuditReporter` for it.
+- With `native_throttle` (production), `throttle()` returns no limit for audited classes. Their other reporters are still limited by `RateLimitedReporter`.
+
+---
+
 ## 🤷‍♂️ Handling Generic (Un-decorated) Exceptions
 
 What happens if you (or a third-party package) throw a raw exception without any of our custom attributes?

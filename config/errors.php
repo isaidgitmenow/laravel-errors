@@ -44,9 +44,14 @@ return [
     |   1. Clear cache:  php artisan errors:clear && php artisan config:clear
     |   2. Rebuild cache: php artisan optimize
     |
-    | PRODUCTION: bootstrap/cache/errors.php is REQUIRED for HTTP requests when
-    | any flag is true. Run `php artisan errors:cache` during deploy (or
-    | `optimize`). Console commands never fail on a missing cache: they scan.
+    | PRODUCTION: bootstrap/cache/errors.php is REQUIRED for HTTP requests,
+    | Octane and workers (queue, Horizon, scheduler) when any flag is true.
+    | Run `php artisan errors:cache` during deploy (or `optimize`). Other
+    | artisan commands never fail on a missing cache: they scan.
+    |
+    | With map_http_code, Laravel sees a wrapper; your dontReport(),
+    | dontReportWhen(), report() and render() hooks are reapplied to the
+    | original class. level()/throttle() are not: use #[LogAs]/#[RateLimit].
     */
     'integrate_with_laravel' => [
         'map_http_code'  => false,    // map() per class: translate attributes to HttpExceptionInterface
@@ -140,7 +145,8 @@ return [
     | Native Throttle
     |--------------------------------------------------------------------------
     | When true (production only), #[RateLimit] is also registered via
-    | Handler::throttle() for framework-level suppression.
+    | Handler::throttle() for framework-level suppression. Classes with
+    | #[Audit] are never throttled here, so every occurrence is audited.
     */
     'native_throttle' => true,
 

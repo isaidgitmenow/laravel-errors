@@ -8,6 +8,7 @@ namespace Isaidgitmenow\LaravelErrors;
 use Isaidgitmenow\LaravelErrors\Attributes\RateLimit;
 use Isaidgitmenow\LaravelErrors\Exceptions\AttributedHttpException;
 use Isaidgitmenow\LaravelErrors\Support\AttributeCache;
+use Isaidgitmenow\LaravelErrors\Support\CriticalLog;
 use Isaidgitmenow\LaravelErrors\Support\DataSanitizer;
 use Isaidgitmenow\LaravelErrors\Support\Masker;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -29,8 +30,9 @@ final class ExceptionInspector
     // ---------------------------------------------------------------- origin & attributes
 
     /**
-     * Excepția „de interes": dezpachetează wrapper-ul nostru, apoi alege cel mai adânc nod
-     * care poartă atributele pachetului; altfel cauza-rădăcină.
+     * Excepția „de interes": dezpachetează wrapper-ul nostru, apoi alege PRIMUL nod de sus în jos
+     * care poartă atributele pachetului (excepția aruncată are prioritate asupra cauzelor ei);
+     * dacă niciun nod nu are atribute, cauza-rădăcină.
      */
     public static function origin(Throwable $e): Throwable
     {
@@ -41,18 +43,17 @@ final class ExceptionInspector
         }
 
         $current = $e instanceof AttributedHttpException ? $e->original() : $e;
-        $attributed = null;
-        $deepest    = $current;
+        $deepest = $current;
 
         while ($current !== null) {
-            $deepest = $current;
             if (self::attributes($current) !== []) {
-                $attributed = $current;
+                return self::$originCache[$e] = $current;
             }
+            $deepest = $current;
             $current = $current->getPrevious();
         }
 
-        return self::$originCache[$e] = $attributed ?? $deepest;
+        return self::$originCache[$e] = $deepest;
     }
 
     /** @return array<string, mixed> */
@@ -241,7 +242,15 @@ final class ExceptionInspector
             if (! method_exists($origin, $method)) {
                 continue;
             }
-            $result = $origin->{$method}();
+            // O metodă #[WithContext] care aruncă (relație null, serviciu căzut) nu are voie să oprească
+            // raportarea excepției reale: o logăm o dată și marcăm metoda în context.
+            try {
+                $result = $origin->{$method}();
+            } catch (Throwable $failure) {
+                CriticalLog::once('laravel-errors #[WithContext] method failed', $failure, ['for' => $origin::class, 'method' => $method]);
+                $ctx['__context_failed'][] = $method;
+                continue;
+            }
             if (! is_array($result)) {
                 continue;
             }

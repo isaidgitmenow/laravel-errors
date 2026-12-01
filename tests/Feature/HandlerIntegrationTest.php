@@ -14,7 +14,9 @@ use Isaidgitmenow\LaravelErrors\Exceptions\SuppressedAttributedHttpException;
 use Isaidgitmenow\LaravelErrors\Exceptions\WarningAttributedHttpException;
 use Isaidgitmenow\LaravelErrors\Support\AttributeCache;
 use Isaidgitmenow\LaravelErrors\Support\AttributedExceptionMapper;
+use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\AuditedQuietChildException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\AuditedQuietException;
+use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\AuditedThrottledException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\CodedException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\CriticalLevelException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\DelegatingException;
@@ -22,6 +24,7 @@ use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\MappedCardDeclinedExce
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\MappedPaymentException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\ProtectedReportException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\QuietMappedException;
+use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\QuietParentException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\QuietPlainException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\ResponsableException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\ThrottledException;
@@ -118,6 +121,7 @@ describe('integrate_with_laravel.map_http_code', function () {
     });
 
     it('renders a web request with the status, the error id and the Retry-After header', function () {
+        config()->set('errors.web_renderer.prefer_laravel_views', false);   // package page: it shows the message
         Route::get('/pay', fn () => throw new MappedPaymentException('Card declined'));
 
         $response = $this->get('/pay');
@@ -308,5 +312,83 @@ describe('problem_details.unify_validation', function () {
             ->assertStatus(422)
             ->assertJsonMissingPath('code')
             ->assertJsonStructure(['message', 'errors' => ['email']]);
+    });
+});
+
+// ------------------------------------------------------------------------------------------------ code review regressions
+
+describe('app hooks typed on the original class, with map_http_code', function () {
+    it('applies the app\'s dontReport() list to the original class', function () {
+        $handler = wireHandler(['map_http_code' => true]);
+        $handler->dontReport([MappedPaymentException::class]);
+        \Illuminate\Support\Facades\Log::spy();
+
+        $handler->report(new MappedPaymentException('x'));
+
+        \Illuminate\Support\Facades\Log::shouldNotHaveReceived('warning');
+    });
+
+    it('applies the app\'s dontReportWhen() callbacks to the original class', function () {
+        $handler = wireHandler(['map_http_code' => true]);
+        $handler->dontReportWhen(fn (Throwable $e) => $e instanceof MappedPaymentException);
+
+        $mapped = handlerCall($handler, 'mapException', new MappedPaymentException('x'));
+
+        expect(handlerCall($handler, 'shouldntReport', $mapped))->toBeTrue();
+    });
+
+    it('runs report() callbacks typed on the original class, once, with the original', function () {
+        $handler = wireHandler(['map_http_code' => true]);
+        $seen    = [];
+        $handler->reportable(function (MappedPaymentException $e) use (&$seen) {
+            $seen[] = $e;
+        });
+        $e = new MappedPaymentException('x');
+
+        $handler->report($e);
+
+        expect($seen)->toBe([$e]);
+    });
+
+    it('stops Laravel\'s log line when such a callback returns false', function () {
+        $handler = wireHandler(['map_http_code' => true]);
+        $handler->reportable(fn (MappedPaymentException $e) => false);
+        \Illuminate\Support\Facades\Log::spy();
+
+        $handler->report(new MappedPaymentException('x'));
+
+        \Illuminate\Support\Facades\Log::shouldNotHaveReceived('warning');
+    });
+
+    it('runs render() callbacks typed on the original class when the package does not render', function () {
+        config()->set('app.debug', true);   // the package yields to Ignition for web requests
+        $handler = wireHandler(['map_http_code' => true]);
+        $handler->renderable(fn (MappedPaymentException $e, Request $r) => response('custom', 418));
+
+        $response = $handler->render(Request::create('/pay'), new MappedPaymentException('x'));
+
+        expect($response->getStatusCode())->toBe(418)
+            ->and($response->getContent())->toBe('custom');
+    });
+});
+
+describe('#[Audit] is never suppressed by Laravel-level registrations', function () {
+    afterEach(fn () => $this->app->detectEnvironment(fn () => 'testing'));
+
+    it('keeps an #[Audit] subclass of a #[DontReport] parent reportable', function () {
+        $handler = wireHandler(['dont_report' => true]);
+
+        expect($handler->shouldReport(new QuietParentException('x')))->toBeFalse()
+            ->and($handler->shouldReport(new AuditedQuietChildException('x')))->toBeTrue();
+    });
+
+    it('does not let the native throttle drop #[Audit] + #[RateLimit] exceptions', function () {
+        $this->app->detectEnvironment(fn () => 'production');
+        $handler = wireHandler();
+
+        expect($handler->shouldReport(new AuditedThrottledException('x')))->toBeTrue()
+            ->and($handler->shouldReport(new AuditedThrottledException('x')))->toBeTrue()
+            ->and($handler->shouldReport(new ThrottledException('x')))->toBeTrue()
+            ->and($handler->shouldReport(new ThrottledException('x')))->toBeFalse();
     });
 });

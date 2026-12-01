@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Isaidgitmenow\LaravelErrors\Renderers;
 
-use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Isaidgitmenow\LaravelErrors\Contracts\ExceptionRendererInterface;
 use Isaidgitmenow\LaravelErrors\ExceptionInspector;
@@ -14,7 +13,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 /**
- * Modes: page (Inertia::render), flash (back()->with()), redirect (alias for page),
+ * Modes: page (Inertia::render), flash (back()->with(), page when that would loop), redirect (alias for page),
  * respond (deprecated alias for page — it was never implemented).
  * Any other value (incl. the removed 'props') throws InvalidConfigurationException at boot (F-07).
  */
@@ -37,29 +36,52 @@ final class InertiaRenderer implements ExceptionRendererInterface
         $payload = ErrorPayload::page($e, $status, $message);
 
         return match ($mode) {
-            'page', 'redirect', 'respond' => \Inertia\Inertia::render($component, $payload)
-                ->toResponse($request)
-                ->setStatusCode($status),
+            'page', 'redirect', 'respond' => $this->page($request, $component, $payload, $status),
 
-            'flash' => $this->flash($request, $payload),
+            'flash' => $this->flash($request, $component, $payload, $status),
 
             default => null,
         };
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function page(Request $request, string $component, array $payload, int $status): ?Response
+    {
+        if (! class_exists(\Inertia\Inertia::class)) {
+            return null;
+        }
+
+        return \Inertia\Inertia::render($component, $payload)
+            ->toResponse($request)
+            ->setStatusCode($status);
     }
 
     /**
      * N-09: Don't set non-3xx status on redirect — browser ignores Location with 402.
      * Always use 302 for flash redirects.
      *
+     * Falls back to page mode instead of redirecting when the redirect cannot carry the flash (no session)
+     * or would land on the failing GET itself: either would loop (ERR_TOO_MANY_REDIRECTS).
+     *
      * @param array<string, mixed> $payload
      */
-    private function flash(Request $request, array $payload): Response
+    private function flash(Request $request, string $component, array $payload, int $status): ?Response
     {
         try {
-            return back()->with('error', $payload);
+            $back = back();
+
+            if ($request->isMethod('GET') && self::sameUrl($back->getTargetUrl(), $request->fullUrl())) {
+                return $this->page($request, $component, $payload, $status);
+            }
+
+            return $back->with('error', $payload);
         } catch (Throwable) {
-            // No previous URL or session — fallback redirect without with()
-            return new RedirectResponse($request->fullUrl(), 302);
+            return $this->page($request, $component, $payload, $status);
         }
+    }
+
+    private static function sameUrl(string $a, string $b): bool
+    {
+        return rtrim($a, '/') === rtrim($b, '/');
     }
 }

@@ -29,7 +29,7 @@ The `ErrorManager` is a singleton bound to the service container. It runs the en
   3. Intelligently yields to **Ignition** in local debug mode — but only for non-interactive contexts that do not expect JSON. Detectors that implement the `InteractiveContextDetector` marker interface (`LivewireDetector`, `InertiaDetector`, `FilamentDetector`) always keep control so partial renders are not broken, and JSON requests always get the package's JSON response.
   4. Executes the matched Renderer to produce the HTTP response (or returns `null` to let Laravel handle it).
 - **`addContext(string $detector, string $renderer): static`**
-  Allows third-party packages to dynamically prepend custom Detector/Renderer pairs to the pipeline.
+  Allows third-party packages to dynamically prepend custom Detector/Renderer pairs to the pipeline. Registering a detector that is already listed in `errors.contexts` replaces its renderer: runtime registrations always win.
 - **`addReporter(string $reporter): static`**
   Allows third-party packages to dynamically prepend custom Reporters to the pipeline.
 - **`isPassThrough(Throwable $e): bool`**
@@ -44,7 +44,7 @@ The `ErrorManager` is a singleton bound to the service container. It runs the en
 The `ExceptionInspector` utilizes PHP Reflection via `AttributeCache` to recursively traverse the exception chain (bypassing wrappers) and extract custom attributes. Results are memoized with `WeakMap` per-request for high performance.
 
 - **`origin(Throwable $e): Throwable`**
-  Finds the deepest non-framework exception in the chain that carries our custom attributes (or the root cause).
+  Walks the chain from the thrown exception down (unwrapping the package's own HTTP wrapper) and returns the **first** exception that carries the package's attributes; if none does, the root cause. The thrown exception's attributes therefore win over those of its causes, while unattributed wrappers such as `ViewException` are skipped.
 - **`attributes(Throwable $e): array`**
   Returns all parsed attributes for the given exception class.
 - **`httpCode(Throwable $e): int`**
@@ -56,7 +56,7 @@ The `ExceptionInspector` utilizes PHP Reflection via `AttributeCache` to recursi
 - **`translatedMessage(Throwable $e): ?string`**
   Retrieves and translates the key defined by `#[TranslatedMessage]`, interpolating any declared parameters.
 - **`context(Throwable $e): array`**
-  Extracts the public properties listed in `#[WithContext([...])]` and the arrays returned by `#[WithContext]` methods, with `#[Sensitive]` and `sensitive:` masks applied.
+  Extracts the public properties listed in `#[WithContext([...])]` and the arrays returned by `#[WithContext]` methods, with `#[Sensitive]` and `sensitive:` masks applied. A `#[WithContext]` method that throws is skipped, logged once through the package's critical log, and listed under the `__context_failed` key; the rest of the context and the report still go through.
 - **`sanitizedContext(Throwable $e): array`**
   `context()` additionally passed through `DataSanitizer`, which redacts every key matching the `errors.sanitize` list. This is the form that leaves the package (logs, Context, Sentry, audit).
 - **`audit(Throwable $e): ?array`**

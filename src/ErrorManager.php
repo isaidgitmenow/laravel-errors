@@ -59,7 +59,12 @@ final class ErrorManager implements ErrorManagerInterface
             $suppress = ExceptionInspector::shouldNotReport($e);
 
             if (! $suppress) {
-                $this->pushContext($e);
+                // Context::push e un bonus: dacă eșuează, reporterii (în special AuditReporter) tot trebuie să ruleze.
+                try {
+                    $this->pushContext($e);
+                } catch (Throwable $failure) {
+                    CriticalLog::once('laravel-errors context push failed', $failure, ['for' => $e::class]);
+                }
             }
 
             foreach ($this->reporters() as $reporterClass) {
@@ -242,7 +247,9 @@ final class ErrorManager implements ErrorManagerInterface
     /** @return array{0: ?ContextDetectorInterface, 1: ?class-string} */
     private function matchContext(Throwable $e, Request $request): array
     {
-        foreach (array_merge($this->customContexts, (array) $this->cfg('contexts', [])) as $detectorClass => $rendererClass) {
+        // Înregistrările runtime (addContext) câștigă și sunt încercate primele; array_merge ar fi lăsat config-ul
+        // să suprascrie renderer-ul unui detector deja listat în errors.contexts.
+        foreach ($this->customContexts + (array) $this->cfg('contexts', []) as $detectorClass => $rendererClass) {
             $detector = app($detectorClass);
             if ($detector instanceof ContextDetectorInterface && $detector->detect($e, $request)) {
                 return [$detector, $rendererClass];

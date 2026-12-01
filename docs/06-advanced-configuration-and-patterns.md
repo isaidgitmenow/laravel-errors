@@ -287,6 +287,12 @@ If you have multiple custom detectors, the `ErrorManager` evaluates them in the 
 
 Furthermore, **all dynamically added contexts are prepended** to the default pipeline. This means your custom `IosAppDetector` and `AndroidAppDetector` will always be evaluated *before* the package's default `ApiDetector` or `WebDetector`.
 
+Registering a detector that is already in `errors.contexts` replaces its renderer and moves it to the front:
+
+```php
+LaravelErrors::addContext(ApiDetector::class, MyApiRenderer::class);   // API errors now use MyApiRenderer
+```
+
 ---
 
 
@@ -305,7 +311,7 @@ This operates on a **fixed-window cache strategy**, ensuring that rate limits ca
 
 If the threshold is exceeded, the reporter simply **skips** sending the error to external trackers, but **still executes the Renderers** (so the user still sees the correct 500 API/Inertia/Livewire response).
 
-In production (with `native_throttle` on, the default), the same limit is also registered with Laravel's own `throttle()`: once it is exceeded, Laravel skips the whole report, including its own log line and every reporter.
+In production (with `native_throttle` on, the default), the same limit is also registered with Laravel's own `throttle()`: once it is exceeded, Laravel skips the whole report, including its own log line and every reporter. Classes with `#[Audit]` are the exception: Laravel's throttle is not applied to them, so every occurrence is audited, while their other reporters stay limited by `RateLimitedReporter`.
 
 ### Example Scenario
 
@@ -436,6 +442,8 @@ class StripeChargeFailedException extends Exception
 }
 ```
 **Result:** When the exception is reported, the package calls `gatherStripeIntel()` once, talks to Stripe, and (with `LogReporter` enabled) your Slack `billing-alerts` channel receives an incredibly detailed forensic report!
+
+If Stripe is unreachable and the method throws, the exception is still reported: the method is skipped, listed under `__context_failed` in the context, and the failure is logged once per minute through the package's critical log.
 
 ### 2. The "Self-Healing" Reporter (Auto-Restarting Workers)
 Reporters don't just have to send logs. A Reporter is just a class that implements `ErrorReporterInterface`. You can create a **Self-Healing Reporter** that detects specific critical exceptions and executes terminal commands to fix the server automatically!
