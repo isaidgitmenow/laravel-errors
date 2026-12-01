@@ -5,7 +5,7 @@
 When writing Feature tests for an application that uses this package, you are usually testing that your API/Livewire/Inertia endpoints gracefully handle errors and return the correct status codes and translated messages.
 
 ### 1. Do NOT disable exception handling
-In Laravel testing, developers often use `$this->withoutExceptionHandling()`. If you do this, Laravel will throw the raw PHP exception during the test and the `ErrorManager` pipeline will **never run**. 
+In Laravel testing, developers often use `$this->withoutExceptionHandling()`. If you do this, Laravel will throw the raw PHP exception during the test and the `ErrorManager` pipeline will **never run**.
 
 To test that your application returns the correct API/Inertia/Livewire error responses, **keep exception handling enabled** (which is the default behavior in Laravel tests).
 
@@ -27,32 +27,35 @@ test('it returns a formatted 422 error when the action is invalid', function () 
 
     // Assert the package applied the #[TranslatedMessage]
     $response->assertJson([
-        'title' => 'InvalidActionException',
-        'status' => 422,
-        'detail' => __('errors.invalid_action'),
+        'message' => __('errors.invalid_action'),
+        'code'    => 'HTTP_422',
     ]);
+    $response->assertJsonStructure(['message', 'errors', 'code', 'error_id']);
 });
 ```
 
 ### 3. Asserting Context & Reporters
-If you want to assert that an error was correctly reported to a specific channel (e.g., via `#[ReportTo]`), you can mock the `Log` facade just like you would in any standard Laravel application:
+If you want to assert that an error was correctly reported to a specific channel (e.g., via `#[ReportTo]`, with `LogReporter` in `errors.reporters`), you can mock the `Log` facade just like you would in any standard Laravel application:
 
 ```php
 use Illuminate\Support\Facades\Log;
+use Psr\Log\LoggerInterface;
 
 test('it sends critical errors to the slack channel', function () {
-    // Spy on the slack channel
-    Log::shouldReceive('channel')
-        ->with('slack')
-        ->once()
-        ->andReturnSelf();
-        
-    Log::shouldReceive('error')->once();
+    // Spy on everything (Laravel's own log line included), and hand out a dedicated spy for the slack channel
+    $slack = Mockery::spy(LoggerInterface::class);
+    Log::spy();
+    Log::shouldReceive('channel')->with('slack')->andReturn($slack);
 
     // Trigger the endpoint that throws the exception
     $this->postJson('/api/critical-action');
+
+    // LogReporter calls log($level, $message, $context) on the routed channel
+    $slack->shouldHaveReceived('log')->once()->withArgs(fn (string $level) => $level === 'error');
 });
 ```
+
+Use a spy rather than a strict mock: Laravel's handler writes its own log line through the same `Log` instance, and a strict mock would reject that call.
 
 ---
 
@@ -73,7 +76,7 @@ composer phpstan
 vendor/bin/phpstan analyse --memory-limit=512M
 ```
 
-The configuration targets `src/` at **PHPStan level 8** with the Larastan extension loaded for Laravel-aware type inference. It pre-suppresses errors from optional dependencies (`Debugbar`, `Filament`) that may not be installed in your dev environment.
+The configuration targets `src/` at **PHPStan level 8** with the Larastan extension loaded for Laravel-aware type inference. It pre-suppresses errors from optional dependencies (`Debugbar`, `Filament`, `Livewire`, `Sentry`, the Xdebug extension) that may not be installed in your dev environment.
 
 ### Installing Larastan in Your Application
 
@@ -133,7 +136,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.4'
       - run: composer install --no-interaction
       - run: vendor/bin/pest --ci
 ```

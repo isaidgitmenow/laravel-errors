@@ -18,7 +18,7 @@ The answer is **No**. The package has a built-in `pass_through` mechanism define
 ],
 ```
 
-When the `ErrorManager` encounters an exception that is an `instanceof` any class listed in this array, it immediately halts its own pipeline and **yields full control back to Laravel's native exception handler**. 
+When the `ErrorManager` encounters an exception that is an `instanceof` any class listed in this array, it immediately halts its own pipeline and **yields full control back to Laravel's native exception handler**.
 
 This guarantees that form validation redirects, `$errors` bags, unauthenticated redirects, 403 Forbidden pages, and standard 404 Not Found pages work exactly as they normally do in standard Laravel, without triggering false alarms in your Slack channel or error logs!
 
@@ -38,7 +38,7 @@ ErrorManager::passThrough(MyVendorInternalException::class);
 LaravelErrors::passThrough(MyVendorInternalException::class);
 ```
 
-This merges your exceptions into the pass-through list at runtime, without requiring the end user to publish and edit `config/errors.php`. The static registry is separate from the config array, so both are always respected.
+This merges your exceptions into the pass-through list at runtime, without requiring the end user to publish and edit `config/errors.php`. The runtime list lives on the container's `ErrorManager` singleton, separate from the config array, so both are always respected.
 
 **Application developers** can also use this for one-off registrations inside `AppServiceProvider::boot()`:
 
@@ -98,12 +98,12 @@ use Isaidgitmenow\LaravelErrors\Attributes\TranslatedMessage;
 
 #[HttpCode(404)]
 #[ReportTo('slack')] // We want Slack to know when a model is not found!
-#[TranslatedMessage('The requested resource could not be found.')]
+#[TranslatedMessage('errors.resource_not_found')] // a translation key, e.g. in lang/en/errors.php
 class CustomResourceNotFoundException extends Exception {}
 ```
 
 #### Step 3: Translate it in `bootstrap/app.php`
-Use Laravel's `renderable` hook to catch the native exception and throw your decorated one *before* it hits the package pipeline:
+Use Laravel's `map()` hook to turn the native exception into your decorated one. Laravel applies `map()` before both reporting and rendering, so the package only ever sees your exception:
 
 ```php
 // bootstrap/app.php
@@ -111,26 +111,29 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Auth\Access\AuthorizationException;
 
 ->withExceptions(function (Exceptions $exceptions) {
-    
+
     // Example 1: Translating a Model Not Found Error
-    $exceptions->renderable(function (ModelNotFoundException $e) {
-        throw new CustomResourceNotFoundException('Model missing: ' . $e->getModel());
-    });
+    $exceptions->map(ModelNotFoundException::class, fn (ModelNotFoundException $e) =>
+        new CustomResourceNotFoundException('Model missing: ' . $e->getModel(), previous: $e)
+    );
 
     // Example 2: Translating a 403 Gate/Policy Error
-    $exceptions->renderable(function (AuthorizationException $e) {
-        throw new CustomSecurityBreachException('Unauthorized access attempt!');
-    });
+    $exceptions->map(AuthorizationException::class, fn (AuthorizationException $e) =>
+        new CustomSecurityBreachException('Unauthorized access attempt!', previous: $e)
+    );
 
     // Finally, load the package
     \Isaidgitmenow\LaravelErrors\ErrorHandler::handle($exceptions);
 })
 ```
 
-**Why is this brilliant?** 
-Because `ErrorHandler::handle($exceptions)` runs *after* your `renderable` callbacks, the package will immediately catch your newly thrown `CustomResourceNotFoundException`. It will see the `#[ReportTo('slack')]` attribute, send the notification to your Slack channel, evaluate the Context Detectors, and return a perfectly formatted 404 Inertia Modal or API JSON response! 
+> [!WARNING]
+> Do not `throw` a new exception from a `renderable()` / `render()` callback: by then the original exception has already been reported, and an exception thrown while rendering escapes Laravel's handler.
 
-This pattern works universally for **any** of the 7 pass-through exceptions listed above.
+**Why is this brilliant?**
+The package receives your `CustomResourceNotFoundException` directly. It sees the `#[ReportTo('slack')]` attribute, sends the notification to your Slack channel (with `LogReporter` enabled), evaluates the Context Detectors, and returns a perfectly formatted 404 Inertia page or API JSON response!
+
+This pattern works for any pass-through exception you want to decorate. `HttpResponseException` is the exception to it: it already carries the response Laravel must send.
 
 ---
 
@@ -145,12 +148,12 @@ What happens if you (or a third-party package) throw a raw exception without any
 throw new \Exception("Something broke!");
 ```
 
-The package is smart enough to handle this perfectly! 
+The package is smart enough to handle this perfectly!
 1. It defaults to an **HTTP 500** status code.
 2. It sends the log to your default logging channel (via Laravel's standard Log facade).
-3. Most importantly: **It still uses the Context Renderers!** 
+3. Most importantly: **It still uses the Context Renderers!**
 
-This means if a raw `PDOException` is thrown during a **Livewire** request, the `LivewireRenderer` will still intercept it and return a safe JSON payload instead of a crashing HTML stack trace. Your app's frontend stays resilient even for unexpected, un-decorated errors!
+This means if a raw `PDOException` is thrown during a **Livewire** request, the Livewire integration will still intercept it and return a safe payload with a generic message instead of a crashing HTML stack trace. Your app's frontend stays resilient even for unexpected, un-decorated errors!
 
 ---
 
@@ -179,7 +182,7 @@ If you want 422 Validation errors automatically formatted into the same **RFC 94
 ],
 ```
 
-When enabled, `ErrorHandler` registers `ValidationProblemRenderer`, returning an `application/problem+json` payload with RFC 9457 `invalid-params` containing field pointers and error messages.
+When enabled, `ErrorHandler` registers `ValidationProblemRenderer`. For requests that expect JSON it returns an `application/problem+json` payload (`type`, `title`, `status`, `detail`, `instance`, `code: "VALIDATION_FAILED"`, `error_id`) plus Laravel's usual `errors` object of field names and messages. Non-JSON requests keep Laravel's redirect with the error bag.
 
 ---
 
@@ -212,7 +215,7 @@ public function destroy(Post $post)
     // If this fails, Laravel throws AuthorizationException.
     // Our package ignores it, and Laravel natively returns a 403 response!
     Gate::authorize('delete', $post);
-    
+
     $post->delete();
 }
 ```
@@ -236,7 +239,7 @@ if (Gate::denies('delete', $post)) {
 
 ## 🌍 Translated Error Messages Example
 
-When building user-facing applications, showing a raw backend exception message (e.g., `SQLSTATE[23000]: Integrity constraint violation`) is a terrible user experience. 
+When building user-facing applications, showing a raw backend exception message (e.g., `SQLSTATE[23000]: Integrity constraint violation`) is a terrible user experience.
 
 The `#[TranslatedMessage]` attribute allows you to bind a Laravel translation key directly to an exception. **All frontend renderers** (API, Livewire, Inertia, Filament) automatically prioritize this translated message over the raw exception message.
 
@@ -271,22 +274,20 @@ class ItemOutOfStockException extends \Exception
 
 ### What Happens Behind the Scenes?
 
-If this exception is thrown during an **API Request**, the `ApiRenderer` will return:
+If this exception is thrown during an **API Request**, the `ApiRenderer` will return (with status 500, since there is no `#[HttpCode]`):
 ```json
 {
-    "title": "ItemOutOfStockException",
-    "status": 500,
-    "type": "https://httpstatuses.com/500",
-    "detail": "We are sorry, but this item just went out of stock!",
-    "error_id": "01H2X6K9AB1Y4M8PQR7VWXYZ09",
-    "instance": "/api/checkout"
+    "message": "We are sorry, but this item just went out of stock!",
+    "errors": [],
+    "code": "HTTP_500",
+    "error_id": "01H2X6K9AB1Y4M8PQR7VWXYZ09"
 }
 ```
 
 If it's thrown during a **Filament Request**, the `FilamentRenderer` will pop up a red Toast Notification saying:
 > "We are sorry, but this item just went out of stock!"
 
-Meanwhile, your `LogReporter` or Sentry will still receive the raw, developer-friendly message: `"Inventory count mismatch in DB"`. 
+Meanwhile, your `LogReporter` or Sentry will still receive the raw, developer-friendly message: `"Inventory count mismatch in DB"`.
 
 This completely separates what the **developer** sees from what the **user** sees, keeping your UI clean and your logs informative.
 

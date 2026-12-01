@@ -20,13 +20,19 @@ final class DoctorCommand extends Command
         $classes = $scanner->scan($paths);
         $issues  = $validator->validate($classes);
 
-        if ($classes === []) {
+        // Clasele ale căror atribute aruncă la instanțiere (ex. #[HttpCode(200)]) lipsesc din $classes —
+        // sunt exact problemele pe care doctor trebuie să le găsească.
+        foreach ($scanner->failures() as $class => $message) {
+            $issues[] = ['class' => $class, 'level' => 'error', 'message' => "Invalid attribute: {$message}"];
+        }
+
+        if ($classes === [] && $issues === []) {
             $this->warn('No exception classes found in scan_paths. Check errors.scan_paths config.');
 
             return self::SUCCESS;
         }
 
-        $this->info('Scanned ' . count($classes) . ' attributed exception class(es).');
+        $this->info('Scanned ' . (count($classes) + count($scanner->failures())) . ' attributed exception class(es).');
 
         if ($issues === []) {
             $this->info('✅ No issues found.');

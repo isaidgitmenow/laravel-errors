@@ -24,13 +24,13 @@ final class CacheErrorsCommand extends Command
             $this->warn('No scan paths configured in errors.scan_paths. Cache file will be empty.');
         }
 
-        // N-12: Report any classes that failed during scanning
-        foreach ($scanner->failures() as $class => $message) {
-            $this->warn("Skipped [{$class}]: {$message}");
-        }
-
-        // N-11: Validate attributes BEFORE writing cache — refuse to write with errors
+        // N-11: Validate attributes BEFORE writing cache — refuse to write with errors.
+        // N-12: classes whose attributes throw on instantiation are errors too: a cache without them would
+        // silently render those exceptions as generic 500s in production.
         $issues = $validator->validate($classes);
+        foreach ($scanner->failures() as $class => $message) {
+            $issues[] = ['class' => $class, 'level' => 'error', 'message' => "Invalid attribute: {$message}"];
+        }
         $errors = array_filter($issues, fn (array $issue) => $issue['level'] === 'error');
 
         foreach ($issues as $issue) {

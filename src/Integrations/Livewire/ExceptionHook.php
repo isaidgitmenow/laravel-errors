@@ -17,7 +17,8 @@ final class ExceptionHook extends ComponentHook
     private bool $inAction = false;
 
     /** Faza „acțiune": Livewire apelează call() înaintea metodei și închiderea returnată după (și după o excepție oprită). */
-    public function call($method, $params, $returnEarly)
+    /** @param array<array-key, mixed> $params */
+    public function call(string $method, array $params, mixed $returnEarly): \Closure
     {
         $this->inAction = true;
 

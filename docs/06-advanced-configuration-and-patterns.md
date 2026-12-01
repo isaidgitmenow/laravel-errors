@@ -4,8 +4,10 @@
 
 The package behavior can be customized via the `config/errors.php` file.
 
-### 🔒 Data Sanitization (`Masker`)
-You can define an array of sensitive keys (case-insensitive) in the config, and also use the `#[Sensitive]` attribute directly on exception properties. The `Masker` will recursively replace the values of these keys using standard masks (e.g. `[REDACTED]`, `first_last`, `last4`) before they are written to logs or injected into the Laravel Context.
+### 🔒 Data Sanitization (`DataSanitizer` and `Masker`)
+Two layers protect your context data before it is written to logs or injected into the Laravel Context:
+- The `sanitize` list in the config: `DataSanitizer` recursively replaces the value of every key that **contains** one of these words (case-insensitive) with `[REDACTED]`. Avoid very short words: `'pan'` would also redact `company_id`.
+- `#[Sensitive]` on a property (or the `sensitive:` map of `#[WithContext]`): `Masker` applies a specific mask such as `last4` or `email`.
 
 ```php
 // config/errors.php
@@ -73,6 +75,7 @@ namespace App\Exceptions\Handlers;
 use Illuminate\Http\Request;
 use Isaidgitmenow\LaravelErrors\Contracts\ExceptionRendererInterface;
 use Isaidgitmenow\LaravelErrors\ExceptionInspector;
+use Isaidgitmenow\LaravelErrors\Support\MessageResolver;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
@@ -80,8 +83,8 @@ class MobileAppRenderer implements ExceptionRendererInterface
 {
     public function render(Throwable $e, Request $request): ?Response
     {
-        $message = ExceptionInspector::translatedMessage($e) ?? $e->getMessage();
-        $code = ExceptionInspector::httpCode($e);
+        $code    = ExceptionInspector::httpCode($e);
+        $message = htmlspecialchars(MessageResolver::public($e, $code, config('errors')), ENT_XML1);   // never leaks internal messages
 
         $xml = "<error><code>{$code}</code><message>{$message}</message></error>";
 
@@ -111,7 +114,7 @@ class HtmxDetector implements ContextDetectorInterface, InteractiveContextDetect
 }
 ```
 
-> **Note:** The built-in `LivewireDetector` and `InertiaDetector` already implement `InteractiveContextDetector`. Standard detectors like `ApiDetector` and `WebDetector` do not — they intentionally yield to Ignition in debug mode so developers can see the full Ignition error page.
+> **Note:** The built-in `LivewireDetector`, `InertiaDetector` and `FilamentDetector` already implement `InteractiveContextDetector`. `WebDetector` does not — it intentionally yields to Ignition in debug mode so developers can see the full Ignition error page. Requests that expect JSON never yield to Ignition, so `ApiDetector` keeps returning JSON in debug mode.
 
 ### 2. Creating a Custom Reporter
 
@@ -120,6 +123,7 @@ If you want to send errors to a proprietary internal tracking system, implement 
 ```php
 namespace App\Exceptions\Handlers;
 
+use Illuminate\Support\Facades\Http;
 use Isaidgitmenow\LaravelErrors\Contracts\ErrorReporterInterface;
 use Throwable;
 
@@ -136,7 +140,7 @@ class InternalTrackerReporter implements ErrorReporterInterface
         // Send to your internal API
         Http::post('https://internal.tracker/api/errors', [
             'error' => $e->getMessage(),
-            'context' => \Isaidgitmenow\LaravelErrors\ExceptionInspector::context($e),
+            'context' => \Isaidgitmenow\LaravelErrors\ExceptionInspector::sanitizedContext($e),
         ]);
 
         return true; // Continue the reporting pipeline
@@ -162,13 +166,13 @@ class LocalConsoleReporter implements ErrorReporterInterface, BypassesRateLimiti
 
 You can inject your custom logic into the pipeline dynamically. The best place to do this is in the `boot` method of your `AppServiceProvider` (or a dedicated service provider).
 
-Resolve the `ErrorManager` from the container and prepend your classes:
+Use the `LaravelErrors` facade to prepend your classes:
 
 ```php
 namespace App\Providers;
 
 use Illuminate\Support\ServiceProvider;
-use Isaidgitmenow\LaravelErrors\ErrorManager;
+use Isaidgitmenow\LaravelErrors\Facades\LaravelErrors;
 use App\Exceptions\Handlers\MobileAppDetector;
 use App\Exceptions\Handlers\MobileAppRenderer;
 use App\Exceptions\Handlers\InternalTrackerReporter;
@@ -177,20 +181,16 @@ class AppServiceProvider extends ServiceProvider
 {
     public function boot(): void
     {
-        $this->app->resolving(ErrorManager::class, function (ErrorManager $manager) {
-            
-            // 1. Add Custom Context (Detector + Renderer)
-            // It will be evaluated BEFORE the default ones (like API or Web)
-            $manager->addContext(
-                detector: MobileAppDetector::class, 
-                renderer: MobileAppRenderer::class
-            );
+        // 1. Add Custom Context (Detector + Renderer)
+        // It will be evaluated BEFORE the default ones (like API or Web)
+        LaravelErrors::addContext(
+            detector: MobileAppDetector::class,
+            renderer: MobileAppRenderer::class
+        );
 
-            // 2. Add Custom Reporter
-            // It will run alongside LogReporter and DebugbarReporter
-            $manager->addReporter(InternalTrackerReporter::class);
-
-        });
+        // 2. Add Custom Reporter
+        // It runs before the reporters configured in errors.reporters
+        LaravelErrors::addReporter(InternalTrackerReporter::class);
     }
 }
 ```
@@ -256,7 +256,7 @@ Bind them together in your `AppServiceProvider`.
 namespace App\Providers;
 
 use Illuminate\Support\ServiceProvider;
-use Isaidgitmenow\LaravelErrors\ErrorManager;
+use Isaidgitmenow\LaravelErrors\Facades\LaravelErrors;
 use App\Exceptions\Handlers\IosAppDetector;
 use App\Exceptions\Handlers\IosAppRenderer;
 
@@ -264,30 +264,26 @@ class AppServiceProvider extends ServiceProvider
 {
     public function boot(): void
     {
-        $this->app->resolving(ErrorManager::class, function (ErrorManager $manager) {
-            
-            // Add your custom context. 
-            // It will be evaluated BEFORE the default ones (like API or Web).
-            $manager->addContext(
-                detector: IosAppDetector::class, 
-                renderer: IosAppRenderer::class
-            );
+        // Add your custom context.
+        // It will be evaluated BEFORE the default ones (like API or Web).
+        LaravelErrors::addContext(
+            detector: IosAppDetector::class,
+            renderer: IosAppRenderer::class
+        );
 
-            // You can add as many custom detectors as you want!
-            // The order in which you call addContext() is the exact order they will be evaluated.
-            // All custom detectors run BEFORE the default package detectors.
-            $manager->addContext(
-                detector: AndroidAppDetector::class,
-                renderer: AndroidAppRenderer::class
-            );
-            
-        });
+        // You can add as many custom detectors as you want!
+        // The order in which you call addContext() is the exact order they will be evaluated.
+        // All custom detectors run BEFORE the default package detectors.
+        LaravelErrors::addContext(
+            detector: AndroidAppDetector::class,
+            renderer: AndroidAppRenderer::class
+        );
     }
 }
 ```
 
 ### Order of Evaluation
-If you have multiple custom detectors, the `ErrorManager` evaluates them in the **exact order** you call `addContext()`. 
+If you have multiple custom detectors, the `ErrorManager` evaluates them in the **exact order** you call `addContext()`.
 
 Furthermore, **all dynamically added contexts are prepended** to the default pipeline. This means your custom `IosAppDetector` and `AndroidAppDetector` will always be evaluated *before* the package's default `ApiDetector` or `WebDetector`.
 
@@ -300,14 +296,16 @@ Furthermore, **all dynamically added contexts are prepended** to the default pip
 
 When an external service goes down or a database connection fails, you can quickly rack up thousands of identical errors in a few seconds. This can exhaust your Sentry/Flare quota, trigger aggressive Slack notifications, and fill up your server's disk space.
 
-This package solves this natively using the `#[RateLimit]` attribute, which is powered by Laravel's core `RateLimiter` facade.
+This package solves this natively using the `#[RateLimit]` attribute, which counts occurrences in your default cache store.
 
 ### How it works
-When an exception carrying `#[RateLimit]` is thrown, the `ErrorManager` dynamically wraps all of your reporters (like `LogReporter`, `NightWatchReporter`) in a `RateLimitedReporter`. 
+When an exception carrying `#[RateLimit]` is thrown, the `ErrorManager` dynamically wraps your reporters (like `LogReporter`, `NightWatchReporter`) in a `RateLimitedReporter`. Reporters implementing `BypassesRateLimiting` (`XdebugReporter`, `DebugbarReporter`, `AuditReporter`) are never limited.
 
-This operates on a **fixed-window cache strategy**, ensuring that rate limits cannot be indefinitely extended under sustained load. Furthermore, **the cache keys are isolated per reporter class**. This means if you allow 5 errors per minute, you will get up to 5 Slack messages *and* up to 5 Daily Logs—they will not exhaust each other's quotas.
+This operates on a **fixed-window cache strategy**, ensuring that rate limits cannot be indefinitely extended under sustained load. Furthermore, **the cache keys are isolated per reporter class**. This means if you allow 5 errors per minute, `LogReporter` and your `NightWatchReporter` each get their own 5 — they will not exhaust each other's quotas. (All channels of one `#[ReportTo]` are routed by the same `LogReporter`, so they share its quota.)
 
 If the threshold is exceeded, the reporter simply **skips** sending the error to external trackers, but **still executes the Renderers** (so the user still sees the correct 500 API/Inertia/Livewire response).
+
+In production (with `native_throttle` on, the default), the same limit is also registered with Laravel's own `throttle()`: once it is exceeded, Laravel skips the whole report, including its own log line and every reporter.
 
 ### Example Scenario
 
@@ -335,9 +333,9 @@ class PaymentGatewayOfflineException extends Exception
 ```
 
 If 100 users try to checkout within 5 minutes and this exception is thrown 100 times:
-1. **Occurrence 1:** Sent to Slack. User sees "Payment provider timeout" toast.
-2. **Occurrence 2:** Sent to Slack. User sees "Payment provider timeout" toast.
-3. **Occurrence 3 to 100:** **NOT** sent to Slack (Quota saved!). User still sees the correct "Payment provider timeout" toast.
+1. **Occurrence 1:** Sent to Slack. User sees the translated `checkout.payment_gateway_down` message.
+2. **Occurrence 2:** Sent to Slack. User sees the same message.
+3. **Occurrence 3 to 100:** **NOT** sent to Slack (Quota saved!). User still sees the same message.
 
 Once the 5-minute interval passes, the rate limiter resets automatically and the next occurrence will be reported to Slack again.
 
@@ -394,7 +392,7 @@ afterEach(function () {
 
 ## 🤯 Exotic Use Cases & Advanced Patterns
 
-Because the package separates **Context Detection**, **Rendering**, and **Reporting**, you can use it to build incredibly advanced, enterprise-grade exception workflows. 
+Because the package separates **Context Detection**, **Rendering**, and **Reporting**, you can use it to build incredibly advanced, enterprise-grade exception workflows.
 
 Here are a few "exotic" ways you can use the package to supercharge your application:
 
@@ -424,7 +422,7 @@ class StripeChargeFailedException extends Exception
     public function gatherStripeIntel(): array
     {
         // 🚀 Fetch real-time data from Stripe when the exception is reported!
-        $stripe = new StripeClient(env('STRIPE_SECRET'));
+        $stripe = new StripeClient(config('services.stripe.secret'));
         $customer = $stripe->customers->retrieve($this->stripeCustomerId);
 
         return [
@@ -437,7 +435,7 @@ class StripeChargeFailedException extends Exception
     }
 }
 ```
-**Result:** When the exception hits the `LogReporter`, it pauses, calls `gatherStripeIntel()`, talks to Stripe, and your Slack `billing-alerts` channel receives an incredibly detailed forensic report!
+**Result:** When the exception is reported, the package calls `gatherStripeIntel()` once, talks to Stripe, and (with `LogReporter` enabled) your Slack `billing-alerts` channel receives an incredibly detailed forensic report!
 
 ### 2. The "Self-Healing" Reporter (Auto-Restarting Workers)
 Reporters don't just have to send logs. A Reporter is just a class that implements `ErrorReporterInterface`. You can create a **Self-Healing Reporter** that detects specific critical exceptions and executes terminal commands to fix the server automatically!
@@ -452,7 +450,7 @@ class SelfHealingReporter implements ErrorReporterInterface
     public function shouldReport(Throwable $e): bool
     {
         // Only trigger self-healing for Database Connection timeouts
-        return $e instanceof \Illuminate\Database\QueryException && 
+        return $e instanceof \Illuminate\Database\QueryException &&
                str_contains($e->getMessage(), 'server has gone away');
     }
 
@@ -460,10 +458,10 @@ class SelfHealingReporter implements ErrorReporterInterface
     {
         // 🚀 Auto-restart the queue workers to re-establish DB connections!
         Artisan::call('queue:restart');
-        
+
         // Return true to allow the next Reporter (e.g. Slack) to also run,
         // so you get a message saying "DB died, but I restarted the queues!"
-        return true; 
+        return true;
     }
 }
 ```
@@ -476,6 +474,7 @@ You can't do this with a static `#[ReportTo('channel')]` attribute. Instead, you
 ```php
 use Illuminate\Support\Facades\Log;
 use Isaidgitmenow\LaravelErrors\Contracts\ErrorReporterInterface;
+use Isaidgitmenow\LaravelErrors\ExceptionInspector;
 use Throwable;
 
 class FinancialRoutingReporter implements ErrorReporterInterface
@@ -487,15 +486,15 @@ class FinancialRoutingReporter implements ErrorReporterInterface
 
     public function report(Throwable $e): bool
     {
-        $context = ExceptionInspector::context($e);
-        
+        $context = ExceptionInspector::sanitizedContext($e);
+
         // 🚀 Dynamic routing logic!
         if ($e->amount > 10000) {
             Log::channel('ceo-alerts')->critical("WHALE ALERT: {$e->getMessage()}", $context);
         } else {
             Log::channel('dev-team')->warning("Standard failure: {$e->getMessage()}", $context);
         }
-        
+
         return true;
     }
 }
@@ -509,7 +508,7 @@ If an exception is thrown because a user's subscription expired:
 ```php
 #[HttpCode(402)] // Payment Required
 #[ErrorCode('SUBSCRIPTION_EXPIRED')]
-#[TranslatedMessage('Your subscription has expired. Please renew to continue.')]
+#[TranslatedMessage('billing.subscription_expired')] // "Your subscription has expired. Please renew to continue."
 class SubscriptionExpiredException extends Exception {}
 ```
 
@@ -543,38 +542,49 @@ By viewing exceptions not as "crashes", but as **rich data objects**, this packa
 
 ## 🌐 Advanced API: Complying with JSON:API Specification
 
-Many modern APIs adhere to the strict [JSON:API Specification](https://jsonapi.org/format/#errors). By default, the package returns RFC 9457 problem details. 
+Many modern APIs adhere to the strict [JSON:API Specification](https://jsonapi.org/format/#errors). By default, the package returns `{ "message", "errors", "code", "error_id" }` (or RFC 9457 Problem Details when `problem_details.enabled` is on).
 
-With this package, you can instantly upgrade your entire application to output strictly compliant JSON:API errors by leveraging the `HandlerSlots` registry, combined with the exception attributes!
+With this package, you can instantly upgrade your entire application to output strictly compliant JSON:API errors with the `json_formatter` option, combined with the exception attributes!
 
-### 1. Register the Custom Renderer
-Open your `AppServiceProvider` and configure the globally applied json formatter:
+### 1. Register the Custom Formatter
+Create an invokable formatter and point `json_formatter` at it in `config/errors.php`:
 
 ```php
-use Isaidgitmenow\LaravelErrors\Support\HandlerSlots;
+// config/errors.php
+'json_formatter' => \App\Errors\JsonApiErrorFormatter::class,
+```
+
+```php
+namespace App\Errors;
+
 use Illuminate\Http\Request;
 use Isaidgitmenow\LaravelErrors\ExceptionInspector;
+use Isaidgitmenow\LaravelErrors\Support\MessageResolver;
+use Throwable;
 
-public function boot()
+final class JsonApiErrorFormatter
 {
-    app(HandlerSlots::class)->onRenderJson(function (Request $request, \Throwable $e): array {
+    public function __invoke(Throwable $e, Request $request): array
+    {
         $httpCode = ExceptionInspector::httpCode($e);
-        $message = ExceptionInspector::translatedMessage($e) ?? $e->getMessage();
-        $context = ExceptionInspector::context($e); // Extracted from #[WithContext]
-        
+        $message  = MessageResolver::public($e, $httpCode, config('errors'));   // translated, never leaks internals
+        $context  = ExceptionInspector::sanitizedContext($e);                 // Extracted from #[WithContext]
+
         return [
             'errors' => [
                 [
                     'status' => (string) $httpCode,
-                    'title' => class_basename($e),
+                    'title'  => class_basename(ExceptionInspector::origin($e)),
                     'detail' => $message,
-                    'meta' => empty($context) ? null : $context,
+                    'meta'   => empty($context) ? null : $context,
                 ]
             ]
         ];
-    });
+    }
 }
 ```
+
+The HTTP status of the response is still taken from the exception.
 
 ### 2. Throw your exceptions normally
 

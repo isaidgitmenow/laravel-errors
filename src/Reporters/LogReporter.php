@@ -8,9 +8,20 @@ namespace Isaidgitmenow\LaravelErrors\Reporters;
 use Illuminate\Support\Facades\Log;
 use Isaidgitmenow\LaravelErrors\Contracts\ErrorReporterInterface;
 use Isaidgitmenow\LaravelErrors\ExceptionInspector;
+use Isaidgitmenow\LaravelErrors\Exceptions\InvalidConfigurationException;
+use Isaidgitmenow\LaravelErrors\Support\CriticalLog;
 use Isaidgitmenow\LaravelErrors\Support\ErrorIdentity;
 use Throwable;
 
+/**
+ * Rutează excepțiile cu #[ReportTo] pe canalele declarate.
+ *
+ * Excepțiile fără #[ReportTo] (sau cu environments care nu se potrivesc) NU sunt logate aici: Laravel le
+ * loghează deja pe canalul default, îmbogățit prin context() din ErrorHandler. Altfel ar apărea de două ori.
+ * Laravel păstrează și linia sa default pentru excepțiile rutate — a o opri ar cere report() === false,
+ * care oprește și callback-urile înregistrate după pachet (ex. Sentry). Un canal #[ReportTo] care face parte
+ * din stiva default primește deci excepția de două ori.
+ */
 final class LogReporter implements ErrorReporterInterface
 {
     /** @param array<string, mixed> $config */
@@ -18,7 +29,7 @@ final class LogReporter implements ErrorReporterInterface
 
     public function shouldReport(Throwable $e): bool
     {
-        return true;
+        return ExceptionInspector::reportToChannels($e) !== null;
     }
 
     public function report(Throwable $e): bool
@@ -44,8 +55,12 @@ final class LogReporter implements ErrorReporterInterface
 
         foreach ($channels as $channel) {
             if (! in_array($channel, $configured, true)) {
-                // F-12: LogManager ar degrada TĂCUT pe emergency logger. Facem zgomot pe canalul default.
-                Log::log($level, $message, $context + ['laravel_errors_warning' => "Unknown log channel [{$channel}] in #[ReportTo]"]);
+                // F-12: LogManager ar degrada TĂCUT pe emergency logger. Semnalăm eroarea de configurare o dată pe minut —
+                // excepția însăși ajunge deja pe canalul default prin Laravel, nu o mai scriem a doua oară.
+                CriticalLog::once(
+                    'laravel-errors #[ReportTo] misconfigured',
+                    new InvalidConfigurationException("Unknown log channel [{$channel}] in #[ReportTo] on " . ExceptionInspector::origin($e)::class . '.'),
+                );
                 continue;
             }
             Log::channel($channel)->log($level, $message, $context);

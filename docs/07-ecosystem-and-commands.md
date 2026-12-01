@@ -31,7 +31,7 @@ class ProcessVideoUpload implements ShouldQueue
     public function handle(): void
     {
         // ... external API fails
-        
+
         throw new VideoProcessingFailedException($this->videoId);
     }
 }
@@ -51,7 +51,7 @@ class VideoProcessingFailedException extends \Exception
 When the Laravel Queue Worker encounters this exception, the package will automatically:
 1. Extract the `videoId` into the log context.
 2. Apply the anti-spam rate limiter.
-3. Route the error directly to the `slack` channel.
+3. Route the error directly to the `slack` channel (with `LogReporter` in `errors.reporters`).
 
 ---
 
@@ -97,7 +97,7 @@ class DataSyncFailedException extends \Exception
 }
 ```
 
-If you run `php artisan app:sync-data salesforce` and it fails, the error is immediately logged to the `slack` and `emergency_file` channels, complete with the `providerName: "salesforce"` context, and then the command exits with a failure status code.
+If you run `php artisan app:sync-data salesforce` and it fails, the error is immediately logged to the `slack` and `emergency_file` channels (with `LogReporter` in `errors.reporters`), complete with the `providerName: "salesforce"` context, and then the command exits with a failure status code.
 
 ---
 
@@ -111,7 +111,7 @@ Manually creating exception files and remembering which `use` imports to add is 
 ### Basic Usage
 
 ```bash
-# Create a plain exception (no attributes)
+# Create an exception without attributes (500 is the default, so no #[HttpCode] is added)
 php artisan make:error PaymentFailed
 
 # Create with a custom HTTP status code
@@ -150,7 +150,15 @@ use Isaidgitmenow\LaravelErrors\Attributes\ReportTo;
 #[ReportTo('slack', environments: ['production'])]
 class PaymentFailed extends Exception
 {
-    //
+    public function __construct(
+        // [1] Safe public message returned to the client / UI:
+        string $message = 'The requested action could not be completed.',
+
+        // [2] Add custom client-safe parameters here:
+        // public readonly ?string $field = null,
+    ) {
+        parent::__construct($message);
+    }
 }
 ```
 
@@ -161,12 +169,13 @@ throw new PaymentFailed("Stripe gateway timed out");
 ```
 
 - **HTTP Response**: The client receives HTTP 402 with a structured payload and unique trace ULID (`error_id`), regardless of whether the request came from API, Inertia, Livewire, or Filament.
-- **Reporting**: Automatically routes the incident report and context to the `slack` channel (only in `production`).
+- **Reporting**: Automatically routes the incident report and context to the `slack` channel (only in `production`, with `LogReporter` in `errors.reporters`).
 - **Safety**: Unhandled exceptions never cause raw 500 white screens.
 
 The command automatically:
 - Adds only the `use` statements for the attributes you requested
 - Correctly formats single vs. multi-channel `#[ReportTo]`
+
 ### Generating by Error Type Archetype
 
 You can decide the error archetype directly using the `--type` option:
@@ -184,10 +193,10 @@ php artisan make:error OperationFailed --type=monitored --report=slack --env=pro
 | Option | Default | Description |
 |---|---|---|
 | `{name}` | *(required)* | Class name. Supports `/` for sub-namespacing (e.g. `Billing/CardDeclined`) |
-| `--type` | *(none)* | Error archetype: `"simple"` (adds `#[DontReport]`, defaults to 400) or `"monitored"` (adds `#[RateLimit]`, `#[WithContext]`, constructor with `$previous`) |
-| `--http` | `500` | HTTP status code for `#[HttpCode]`. Defaults to 400 when `--type=simple` without explicit `--http`. |
+| `--type` | *(none)* | Error archetype: `"simple"` (adds `#[DontReport]`, defaults to 400) or `"monitored"` (always adds `#[HttpCode]`, plus `#[RateLimit]`, `#[WithContext(['entityId'])]` and a constructor with `$previous`) |
+| `--http` | `500` | HTTP status code for `#[HttpCode]` (400–599). With the default 500 the attribute is omitted, except for `--type=monitored`. Defaults to 400 when `--type=simple` without explicit `--http`. |
 | `--report` | *(none)* | Comma-separated channel name(s). Adds `#[ReportTo]`. Omitted if not specified. |
-| `--env` | *(none)* | Comma-separated environment name(s). Adds the `environments:` argument to `#[ReportTo]`. Requires `--report`. |
+| `--env` | *(none)* | Comma-separated environment name(s). Adds the `environments:` argument to `#[ReportTo]`. Only used together with `--report`. |
 | `--dont-report` | `false` | Explicitly adds the `#[DontReport]` attribute. |
 
 ### Custom Stubs
@@ -208,7 +217,7 @@ The command automatically detects `stubs/error.stub` in your project root and us
 
 ## 🏗️ Domain Driven Design (DDD) Support
 
-If your application uses a modular architecture via the [tey/laravel-ddd](https://github.com/jaspertey/laravel-ddd) package, you can generate decorated exceptions directly inside your Domain modules instead of the standard `app/Exceptions` folder.
+If your application uses a modular architecture via the [lunarstorm/laravel-ddd](https://github.com/lunarstorm/laravel-ddd) package, you can generate decorated exceptions directly inside your Domain modules instead of the standard `app/Exceptions` folder.
 
 The package provides a dedicated `ddd:error` Artisan command that understands your DDD architecture and respects your `config/ddd.php` paths.
 
@@ -219,7 +228,7 @@ You can use the shorthand DDD syntax (`Domain:Class`) to specify where the excep
 ```bash
 php artisan ddd:error Invoicing:PaymentFailed
 ```
-This will automatically create `src/Domain/Invoicing/Exceptions/PaymentFailed.php` (or wherever your `domain_path` is configured).
+This will automatically create `src/Domain/Invoicing/Exceptions/PaymentFailed.php` (or wherever your `ddd.domain_path` is configured), in the `Domain\Invoicing\Exceptions` namespace (based on `ddd.domain_namespace`).
 
 ### Using the `--domain` Option
 
@@ -254,11 +263,19 @@ use Isaidgitmenow\LaravelErrors\Attributes\ReportTo;
 #[ReportTo(['slack', 'pagerduty'], environments: ['production'])]
 class PaymentFailed extends Exception
 {
-    //
+    public function __construct(
+        // [1] Safe public message returned to the client / UI:
+        string $message = 'The requested action could not be completed.',
+
+        // [2] Add custom client-safe parameters here:
+        // public readonly ?string $field = null,
+    ) {
+        parent::__construct($message);
+    }
 }
 ```
 
-> **Note:** The `ddd:error` command requires the `tey/laravel-ddd` package to be installed in your project. If it is missing, the command will gracefully halt and prompt you to install it.
+> **Note:** The `ddd:error` command requires the `lunarstorm/laravel-ddd` package to be installed in your project. If it is missing, the command will gracefully halt and prompt you to install it.
 
 ---
 
@@ -281,9 +298,19 @@ This command:
 3. Validates attribute combinations with `AttributeValidator` (e.g. valid HTTP codes, valid log levels, well-formed error codes).
 4. Dumps an optimized PHP array to `bootstrap/cache/errors.php`.
 
+If validation finds an error, including a class whose attribute cannot even be instantiated (for example `#[HttpCode(200)]`), the command exits with a failure and **does not write** the cache. Fix the reported classes and run it again.
+
 Once cached, `AttributeCache` loads the pre-compiled file directly without scanning directories or reflecting classes at runtime.
 
 > **Laravel Optimize Integration:** When you run `php artisan optimize`, Laravel automatically triggers `errors:cache` alongside config and route caches.
+
+### The cache in production
+
+When any `integrate_with_laravel` flag is enabled, `bootstrap/cache/errors.php` is **required** in production. If it is missing or was written by an older version of the package, HTTP requests, Octane workers, queue workers and the scheduler fail at boot with an `InvalidConfigurationException` telling you to run `errors:cache`. This is intentional: a forgotten deploy step should be loud.
+
+The commands that build or clear caches still run without the file, so the deploy can fix itself: `errors:cache`, `errors:clear`, `errors:doctor`, `optimize`, `optimize:clear`, `package:discover`, `clear-compiled`, `config:cache`/`config:clear`, `cache:clear`, `route:cache`/`route:clear`, `view:cache`/`view:clear`, `event:cache`/`event:clear`, `vendor:publish`, `list`, `help`, `about`, `env`, `down` and `up`. Run `php artisan optimize` (or `errors:cache`) **before** other commands such as `migrate` in your deploy script.
+
+Outside production, nothing is required: the package scans `scan_paths` and memoizes the result in your default cache store. The memo is invalidated when a file in `scan_paths` changes, or when a parent class of a scanned exception changes (attributes are inherited), even if that parent lives outside `scan_paths`.
 
 ### Clearing Cache: `php artisan errors:clear`
 
@@ -300,21 +327,17 @@ Deletes `bootstrap/cache/errors.php`. This is also automatically invoked by `php
 
 ## 🩺 System Health Diagnostics: `errors:doctor`
 
-Before deploying to production, run `errors:doctor` to perform a comprehensive health check on your error-handling configuration and exception classes.
+Before deploying to production, run `errors:doctor` to check the exception classes in your `scan_paths`.
 
 ```bash
 php artisan errors:doctor
 ```
 
-It validates:
-- Configuration sanity (`errors.php`)
-- Existence of configured scan directories
-- Registered Context Detectors & Exception Renderers
-- Registered Error Reporters
-- Discovers exceptions and checks for invalid attribute usages (e.g., malformed `#[ErrorCode]` format, invalid HTTP status codes)
-- Attribute cache status (`bootstrap/cache/errors.php`)
+It scans `scan_paths` and validates every attributed exception class:
+- **Errors:** attributes that cannot be instantiated (e.g. `#[HttpCode(200)]`, a malformed `#[ErrorCode]`, an unknown `#[Sensitive]` mask), an invalid `#[LogAs]` level, and the same `#[ErrorCode]` declared on two classes.
+- **Warnings:** a `#[ReportTo]` channel missing from `config/logging.php`, a `#[TranslatedMessage]` key missing for the current locale, `#[Sensitive]` on a non-public property, `#[RateLimit(by: 'code')]` without `#[ErrorCode]`, and `#[Audit]` combined with `#[DontReport]`.
 
-If any issues are found, it outputs clear, actionable advice to resolve them before shipping.
+Configuration errors in `config/errors.php` (unknown `inertia_mode`, missing detector or reporter classes...) are not checked here: they already throw at application boot. Classes whose attributes throw when instantiated (for example `#[HttpCode(200)]`) are reported as `Invalid attribute` errors. Any error makes the command exit with a failure code, so you can run it in CI; warnings alone do not.
 
 ---
 
@@ -329,23 +352,23 @@ Inspect all attributed exceptions defined across your codebase:
 php artisan errors:list
 ```
 
-You can filter exceptions by name or logging channel:
+You can filter by attribute, or get the raw data as JSON:
 
 ```bash
-# Filter by class name substring:
-php artisan errors:list --filter=Payment
+# Only classes that carry a given attribute (internal key, e.g. http_code, error_code, dont_report, report_to, rate_limit, audit):
+php artisan errors:list --attribute=report_to
 
-# Filter by logging channel:
-php artisan errors:list --channel=slack
+# Full metadata as JSON:
+php artisan errors:list --json
 ```
 
-The command renders a clear table showing:
+The command renders a table showing:
 - **Class**: Full class name of the exception
-- **HTTP Code**: Status code configured via `#[HttpCode]`
-- **Log Level**: PSR-3 log level via `#[LogAs]`
-- **Error Code**: RFC 9457 code via `#[ErrorCode]`
-- **Channels**: Log channels via `#[ReportTo]`
-- **Rate Limit**: Thresholds via `#[RateLimit]`
-- **Audit**: Retention and category via `#[Audit]`
+- **HTTP**: Status code configured via `#[HttpCode]`
+- **Code**: RFC 9457 code via `#[ErrorCode]`
+- **Level**: PSR-3 log level via `#[LogAs]` (`-` when it is derived from the status)
+- **Other Attributes**: The remaining attributes the class carries (`report_to`, `rate_limit`, `audit`...)
+
+In production it reads `bootstrap/cache/errors.php`, so run `errors:cache` first.
 
 ---

@@ -66,8 +66,10 @@ final class AttributeValidator
                 }
             }
 
-            // error_code uniqueness
-            if (isset($data['error_code']['code'])) {
+            // error_code uniqueness — doar pe clasele care DECLARĂ atributul; subclasele îl moștenesc legitim.
+            $declaresCode = class_exists($class)
+                && (new \ReflectionClass($class))->getAttributes(\Isaidgitmenow\LaravelErrors\Attributes\ErrorCode::class) !== [];
+            if ($declaresCode && isset($data['error_code']['code'])) {
                 $code = $data['error_code']['code'];
                 if (isset($codes[$code])) {
                     $issues[] = ['level' => 'error', 'class' => $class, 'message' => "#[ErrorCode('{$code}')] is also used by {$codes[$code]}."];

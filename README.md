@@ -48,7 +48,7 @@ composer require isaidgitmenow/laravel-errors
 - **Anti-Spam Rate Limiting**: Prevent cascading failures from exhausting your error tracker quotas using the `#[RateLimit]` attribute.
 - **Octane Compatible**: Automatically flushes the reflection cache and dynamic state after every request under Swoole / RoadRunner to prevent memory leaks.
 - **Dynamic Pass-Through**: Third-party packages can register exceptions to bypass the pipeline at runtime — no config edits required.
-- **Critical Fallback Logging (`CriticalLog`)**: Ensures your application never runs completely blind. If all reporters fail or none are configured, it writes to a dedicated `storage/logs/errors-critical.log`.
+- **Critical Fallback Logging (`CriticalLog`)**: The package never fails silently. When its own pipeline breaks (a reporter throws, a cache store is down, a `#[ReportTo]` channel is misconfigured), it writes a `critical` line to your default log channel, rate-limited to once per minute per failure.
 - **Environment-Specific Reporting**: Restrict `#[ReportTo]` to specific environments (e.g., only send Slack alerts in `production`).
 - **`make:error` Artisan Command**: Scaffold fully decorated exception classes in seconds with `php artisan make:error`.
 - **Static Analysis Ready**: Ships with a `phpstan.neon.dist` pre-configured for [Larastan](https://github.com/larastan/larastan) level 8.
@@ -57,7 +57,7 @@ composer require isaidgitmenow/laravel-errors
 ## 📦 Requirements
 
 - PHP 8.4+
-- Laravel 11.0+
+- Laravel 11.27+ (11.x, 12.x or 13.x)
 
 ## 🚀 Installation & Setup
 
@@ -70,7 +70,7 @@ composer require isaidgitmenow/laravel-errors
 Optionally, publish the configuration file to customize the pipeline:
 
 ```bash
-php artisan vendor:publish --tag="laravel-errors-config"
+php artisan vendor:publish --tag="errors-config"
 ```
 
 Integration is incredibly simple. Open your `bootstrap/app.php` and register the handler:
@@ -87,6 +87,39 @@ return Application::configure(basePath: dirname(__DIR__))
         ErrorHandler::handle($exceptions);
     })->create();
 ```
+
+> [!IMPORTANT]
+> `#[ReportTo]` channel routing (Slack, dedicated log files...) is done by `LogReporter`, which is **not** enabled by default. Add it to `errors.reporters` in the published config when you use `#[ReportTo]`:
+>
+> ```php
+> 'reporters' => [
+>     \Isaidgitmenow\LaravelErrors\Reporters\LogReporter::class,
+>     \Isaidgitmenow\LaravelErrors\Reporters\XdebugReporter::class,
+>     \Isaidgitmenow\LaravelErrors\Reporters\DebugbarReporter::class,
+> ],
+> ```
+
+> [!IMPORTANT]
+> `#[ReportTo]` channel routing (Slack, dedicated log files...) is done by `LogReporter`, which is **not** enabled by default. Add it to `errors.reporters` in the published config when you use `#[ReportTo]`:
+>
+> ```php
+> 'reporters' => [
+>     \Isaidgitmenow\LaravelErrors\Reporters\LogReporter::class,
+>     \Isaidgitmenow\LaravelErrors\Reporters\XdebugReporter::class,
+>     \Isaidgitmenow\LaravelErrors\Reporters\DebugbarReporter::class,
+> ],
+> ```
+
+> [!IMPORTANT]
+> `#[ReportTo]` channel routing (Slack, dedicated log files...) is done by `LogReporter`, which is **not** enabled by default. Add it to `errors.reporters` in the published config when you use `#[ReportTo]`:
+>
+> ```php
+> 'reporters' => [
+>     \Isaidgitmenow\LaravelErrors\Reporters\LogReporter::class,
+>     \Isaidgitmenow\LaravelErrors\Reporters\XdebugReporter::class,
+>     \Isaidgitmenow\LaravelErrors\Reporters\DebugbarReporter::class,
+> ],
+> ```
 
 ---
 
@@ -134,14 +167,13 @@ throw new ActionRejected('The requested action could not be completed.');
 ```
 
 **🎉 What happens automatically (Result):**
-- **Client (API / Web)**: Receives a clean HTTP `400` error response:
+- **Client (API / Web)**: Receives a clean HTTP `400` error response (this is the default JSON shape; RFC 9457 Problem Details are opt-in via `problem_details.enabled`):
   ```json
   {
       "message": "The requested action could not be completed.",
+      "errors": [],
       "code": "HTTP_400",
-      "status": 400,
-      "error_id": "01JAX6M78N0B1C2D3E4F5G6H7J",
-      "errors": []
+      "error_id": "01JAX6M78N0B1C2D3E4F5G6H7J"
   }
   ```
 - **Inertia / Livewire / Filament**: Displays the notification without crashing component state.
@@ -172,15 +204,15 @@ use Isaidgitmenow\LaravelErrors\Attributes\Sensitive;
 #[HttpCode(500)]
 #[ReportTo('slack', environments: ['production'])]
 #[RateLimit(max: 5, intervalInMinutes: 1)] // Prevents alert floods
-#[WithContext] // Promoted constructor properties below are auto-logged and reported
+#[WithContext(['entityId'])] // Only the public properties listed here are logged and reported
 class OperationFailed extends Exception
 {
     public function __construct(
         // [1] CONTEXT PARAMETERS:
-        //     Public properties are auto-captured by #[WithContext] and sent to logs/Slack/Sentry.
-        //     Add your custom parameters here. Use #[Sensitive] to mask secrets:
-        public int $entityId,
-        #[Sensitive('last4')] public string $secretToken = '',
+        //     Public properties listed in #[WithContext([...])] above are sent to logs/Slack/Sentry.
+        //     Add your custom parameters here, then list them in the attribute. Use #[Sensitive] to mask secrets:
+        // public int $entityId,
+        // #[Sensitive('last4')] public string $secretToken = '',
 
         // [2] SAFE PUBLIC MESSAGE:
         //     Message displayed to the client / UI response (masks internal server details):
@@ -196,7 +228,23 @@ class OperationFailed extends Exception
 }
 ```
 
-**3. Catch the incoming error object and pass it forward:**
+**3. Fill in the context parameters.** Uncomment the parameters in `[1]` and list every property you want reported:
+```php
+#[WithContext(['entityId', 'secretToken'])]
+class OperationFailed extends Exception
+{
+    public function __construct(
+        public int $entityId,
+        #[Sensitive('last4')] public string $secretToken = '',
+        string $message = 'An unexpected error occurred.',
+        ?Throwable $previous = null,
+    ) {
+        parent::__construct($message, previous: $previous);
+    }
+}
+```
+
+**4. Catch the incoming error object and pass it forward:**
 ```php
 try {
     $thirdPartyService->execute();
@@ -215,24 +263,24 @@ try {
   ```json
   {
       "message": "An unexpected error occurred.",
+      "errors": [],
       "code": "HTTP_500",
-      "status": 500,
-      "error_id": "01JAX7K89M2N3P4Q5R6S7T8U9V",
-      "errors": []
+      "error_id": "01JAX7K89M2N3P4Q5R6S7T8U9V"
   }
   ```
-- **Slack, Sentry & Logs**: Receive full forensic context with `#[Sensitive]` masked and the original root-cause exception attached:
+- **Logs, Slack & Sentry**: The log entry carries the full exception chain, so the root cause (`Connection timed out after 5000ms`) and its stack trace are attached as the previous exception. The package adds this context, with `#[Sensitive]` values masked:
   ```json
   {
       "error_id": "01JAX7K89M2N3P4Q5R6S7T8U9V",
-      "error_code": "HTTP_500",
-      "original_message": "Connection timed out after 5000ms",
+      "error_code": null,
+      "original_message": "An unexpected error occurred.",
       "error_context": {
           "entityId": 101,
-          "secretToken": "sk_live_****6789"
+          "secretToken": "****6789"
       }
   }
   ```
+  (`error_code` is set when the class has an `#[ErrorCode]`; Slack routing needs `LogReporter`, see the note under Installation.)
 - **Anti-Spam**: If 500 requests fail within a minute, Slack receives at most 5 alerts per minute thanks to `#[RateLimit]`.
 
 ---
@@ -311,6 +359,21 @@ For detailed usage and advanced configuration, please refer to the specific docu
 - 🤖 Continuous Integration (GitHub Actions)
 
 
+
+---
+## ⬆️ Upgrading
+
+This release fixes several behaviours that did not match the documentation. Most apps need no changes, but check the list:
+
+- **Re-run `php artisan errors:cache` (or `optimize`) on deploy.** The cache format changed (version `2.3.0`); an old `bootstrap/cache/errors.php` is treated as stale, and production HTTP requests refuse to boot until it is rebuilt.
+- **Attributes are inherited.** A subclass of an exception carrying `#[HttpCode]`, `#[DontReport]`, `#[LogAs]`, etc. now gets the same behaviour, matching how Laravel's own `map()`, `dontReport()` and `level()` already treated subclasses. The closest class wins when both declare the same attribute.
+- **`LogReporter` only handles `#[ReportTo]` exceptions.** Other exceptions were logged twice (once by `LogReporter`, once by Laravel); now only Laravel logs them.
+- **The package view lives in the `laravel-errors::` namespace.** Publish it with `--tag="laravel-errors-views"` (to `resources/views/vendor/laravel-errors`). A view you already customised in `resources/views/vendor/errors/error.blade.php` keeps working until you publish to the new location.
+- **`inertia_mode => 'respond'` is deprecated.** It was never implemented; it now behaves like `'page'` and triggers a deprecation notice. Any other unknown mode throws at boot.
+- **`errors.metrics` and `web_renderer.prefer_laravel_views` now work.** Both were accepted but ignored before.
+- **`errors:doctor` and `errors:cache` fail on invalid attributes** (for example `#[HttpCode(200)]`) instead of silently skipping the class.
+- **`php artisan make:error --type=monitored` generates `#[WithContext(['entityId'])]`.** `#[WithContext]` only ever reports the properties you list; the old stub suggested otherwise.
+- **A reporter that throws no longer stops the others.** The failure is logged once per minute through the package's critical log, and the remaining reporters, `ExceptionReported` and `metrics` still run.
 
 ---
 ## 🧪 Testing

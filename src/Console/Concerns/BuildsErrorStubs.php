@@ -41,7 +41,7 @@ trait BuildsErrorStubs
         );
 
         if (str_contains($contents, '{{ body }}')) {
-            return str_replace('{{ body }}', $body, $contents);
+            return str_replace('{{ body }}', rtrim($body), $contents);
         }
 
         return str_replace("    //", rtrim($body), $contents);
@@ -118,10 +118,11 @@ trait BuildsErrorStubs
 
         if ($isMonitored) {
             $lines[] = '#[RateLimit(max: 5, intervalInMinutes: 1)] // Prevents alert floods';
-            $lines[] = '#[WithContext] // Promoted constructor properties below are auto-logged and reported';
+            $lines[] = "#[WithContext(['entityId'])] // Only the public properties listed here are logged and reported";
         }
 
-        return empty($lines) ? '' : "\n" . implode("\n", $lines) . "\n";
+        // Blank line after the `use` block; the stub puts `class` right after the last attribute.
+        return empty($lines) ? "\n" : "\n\n" . implode("\n", $lines);
     }
 
     private function buildBody(bool $isMonitored = false): string
@@ -144,8 +145,8 @@ PHP;
         return <<<'PHP'
     public function __construct(
         // [1] CONTEXT PARAMETERS:
-        //     Public properties are auto-captured by #[WithContext] and sent to logs/Slack/Sentry.
-        //     Add your custom parameters here. Use #[Sensitive] to mask secrets:
+        //     Public properties listed in #[WithContext([...])] above are sent to logs/Slack/Sentry.
+        //     Add your custom parameters here, then list them in the attribute. Use #[Sensitive] to mask secrets:
         // public int $entityId,
         // #[Sensitive('last4')] public string $secretToken = '',
 

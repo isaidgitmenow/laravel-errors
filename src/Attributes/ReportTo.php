@@ -7,8 +7,8 @@ namespace Isaidgitmenow\LaravelErrors\Attributes;
 use Attribute;
 
 /**
- * Route this exception's report to a specific Log channel.
- * This takes precedence over the default channel defined in config/errors.php.
+ * Route this exception's report to specific Log channels (requires LogReporter in errors.reporters).
+ * Laravel's own line on the default channel is kept, so reporters registered after the package still run.
  *
  * Usage:
  * #[ReportTo('slack')]

@@ -55,15 +55,15 @@ Exception design starts with one decision:
   #[HttpCode(500)]
   #[ReportTo('slack', environments: ['production'])]
   #[RateLimit(max: 5, intervalInMinutes: 1)] // Prevents alert floods
-  #[WithContext] // Promoted constructor properties below are auto-logged and reported
+  #[WithContext(['entityId'])] // Only the public properties listed here are logged and reported
   class OperationFailed extends Exception
   {
       public function __construct(
           // [1] CONTEXT PARAMETERS:
-          //     Public properties are auto-captured by #[WithContext] and sent to logs/Slack/Sentry.
-          //     Add your custom parameters here. Use #[Sensitive] to mask secrets:
-          public int $entityId,
-          #[Sensitive('last4')] public string $secretToken = '',
+          //     Public properties listed in #[WithContext([...])] above are sent to logs/Slack/Sentry.
+          //     Add your custom parameters here, then list them in the attribute. Use #[Sensitive] to mask secrets:
+          // public int $entityId,
+          // #[Sensitive('last4')] public string $secretToken = '',
 
           // [2] SAFE PUBLIC MESSAGE:
           //     Message displayed to the client / UI response (masks internal server details):
@@ -78,7 +78,7 @@ Exception design starts with one decision:
       }
   }
   ```
-- **Usage When Wrapping Caught Exceptions:**
+- **Usage When Wrapping Caught Exceptions** (after uncommenting the parameters in `[1]` and listing them in `#[WithContext(['entityId', 'secretToken'])]`):
   ```php
   try {
       $service->execute();
@@ -96,6 +96,19 @@ Exception design starts with one decision:
 ## 📖 The Attributes API Reference
 
 Instead of writing logic inside your exception classes or the global handler, you decorate your exceptions with attributes.
+
+> [!NOTE]
+> **Class attributes are inherited.** PHP does not inherit attributes, but the package walks the parent classes: a subclass of a `#[HttpCode(402)]` exception is also a 402, a subclass of a `#[DontReport]` exception is not reported, and so on. This matches Laravel, whose `map()`, `dontReport()` and `level()` already apply to subclasses. When a subclass declares the same attribute, the subclass wins.
+>
+> ```php
+> #[HttpCode(402)]
+> abstract class PaymentException extends \RuntimeException {}
+>
+> class CardDeclinedException extends PaymentException {}      // 402
+>
+> #[HttpCode(409)]
+> class DuplicatePaymentException extends PaymentException {}  // 409
+> ```
 
 ### `#[HttpCode(int $code)]`
 Defines the HTTP status code returned to the client.
@@ -118,7 +131,7 @@ class UserCancelledActionException extends \Exception {}
 ```
 
 ### `#[ReportTo(string|array $channels, array $environments = [])]`
-Routes the exception log to specific logging channels defined in your `config/logging.php`.
+Routes the exception log to specific logging channels defined in your `config/logging.php`. Routing is done by `LogReporter`, which you must add to `errors.reporters`; Laravel still writes its own line on the default channel. Routing is done by `LogReporter`, which you must add to `errors.reporters`; Laravel still writes its own line on the default channel.
 
 ```php
 use Isaidgitmenow\LaravelErrors\Attributes\ReportTo;
@@ -136,7 +149,7 @@ class BillingGatewayException extends \Exception {}
 class DatabaseReplicationLagException extends \Exception {}
 ```
 
-When `environments` is non-empty, the `ExceptionInspector` checks `app()->environment($environments)` before returning the channels. If the current environment is not in the list, `reportToChannels()` returns `null` and the `LogReporter` skips sending the report entirely — no noise in local or staging, full alerts in production.
+When `environments` is non-empty, the `ExceptionInspector` checks `app()->environment($environments)` before returning the channels. If the current environment is not in the list, `reportToChannels()` returns `null` and the `LogReporter` skips the channel routing — no Slack noise in local or staging, full alerts in production. Laravel's own default log line is still written.
 
 See [Environment-Specific Reporting](04-reporters-and-integrations.md#environment-specific-reporting) for a full walkthrough.
 
@@ -151,10 +164,18 @@ class CardDeclinedException extends \Exception {}
 ```
 
 ### `#[WithContext(array $properties = [], array $sensitive = [])]`
-Automatically extracts public properties from your exception class.
+Extracts the public properties you **list** from your exception class (and, on methods, the arrays they return).
 1. The data is pushed into Laravel's global context via `Context::push('errors', ...)`.
 2. Sentry, Flare, and your Log files will automatically pick this up.
-3. The data is automatically sanitized by the `Masker` if any keys match the `#[Sensitive]` attribute or the `config/errors.php` `sanitize` list.
+3. Values are masked by `#[Sensitive]` or the `sensitive` map, and any key matching the `config/errors.php` `sanitize` list is replaced with `[REDACTED]`.
+
+Only the listed properties are extracted. A bare `#[WithContext]` on the class extracts **no** properties; this is deliberate, because inherited public properties (for example `ValidationException::$validator`, which holds the raw request input) would otherwise leak into your logs.
+
+The `sensitive` map masks values by key:
+- on the **class**, it applies to the listed properties and to the arrays returned by every `#[WithContext]` method;
+- on a **method**, it applies only to the array returned by that method.
+
+`#[Sensitive]` on a property takes precedence over a class-level mask for that property.
 
 ```php
 use Isaidgitmenow\LaravelErrors\Attributes\WithContext;
@@ -172,8 +193,32 @@ class PaymentFailedException extends \RuntimeException
 }
 ```
 
+On methods, the returned array is merged into the context when the exception is reported:
+
+```php
+use Isaidgitmenow\LaravelErrors\Attributes\WithContext;
+
+class PayoutFailedException extends \RuntimeException
+{
+    public function __construct(private string $iban, private string $bank)
+    {
+        parent::__construct('Payout failed.');
+    }
+
+    #[WithContext(sensitive: ['iban' => 'last4'])]   // masks only this method's 'iban' key
+    public function bankDetails(): array
+    {
+        return ['iban' => $this->iban, 'bank' => $this->bank];
+    }
+}
+```
+
 ### `#[RateLimit(int $max, int $intervalInMinutes = 5, string $by = 'location')]`
 Protects your error trackers from being flooded (e.g., when a database goes down). If this exception occurs more than `$max` times within `$intervalInMinutes`, subsequent occurrences will be suppressed from reporters.
+
+`$by` decides what counts as "the same error": `'location'` (class + file + line, the default), `'class'`, `'message'` (class + message) or `'code'` (the `#[ErrorCode]`, falling back to the class).
+
+`$by` decides what counts as "the same error": `'location'` (class + file + line, the default), `'class'`, `'message'` (class + message) or `'code'` (the `#[ErrorCode]`, falling back to the class).
 
 ```php
 use Isaidgitmenow\LaravelErrors\Attributes\RateLimit;
@@ -212,8 +257,8 @@ use Isaidgitmenow\LaravelErrors\Attributes\LogAs;
 class SecurityBreachException extends \Exception {}
 ```
 
-### `#[Sensitive(string $mask = '[REDACTED]')]`
-Used on properties inside the exception class to automatically redact their value before they are logged or added to the context. Supports masks: `[REDACTED]`, `first_last`, `last4`, `email`, `hash` (HMAC sha256), and `length` (e.g. `[REDACTED:16]`).
+### `#[Sensitive(string $mask = 'full')]`
+Used on public properties inside the exception class to automatically mask their value before they are logged or added to the context. Supported masks: `full` (the default, outputs `[REDACTED]`), `first_last` (`j***n`), `last4` (`****1234`), `email` (`j***@example.com`), `hash` (`hmac:` + 12 hex chars of an HMAC-SHA256 keyed with your `APP_KEY`), and `length` (`[REDACTED:16]`). Any other value throws when the attribute is read.
 
 ```php
 use Isaidgitmenow\LaravelErrors\Attributes\Sensitive;
@@ -222,7 +267,7 @@ use Isaidgitmenow\LaravelErrors\Attributes\WithContext;
 #[WithContext(['cardNumber'])]
 class CardDeclinedException extends \Exception {
     public function __construct(
-        #[Sensitive('last4')] 
+        #[Sensitive('last4')]
         public string $cardNumber
     ) {
         parent::__construct("Card declined.");
@@ -298,7 +343,7 @@ public function processPayment()
 public function processPayment()
 {
     if ($stripeFails) {
-        // Just throw it! The package handles the Slack log and the 422 JSON response.
+        // Just throw it! The package handles the Slack log and the HTTP response.
         throw new PaymentFailedException($amount);
     }
 }
@@ -314,7 +359,7 @@ try {
     $rate = Api::getExchangeRate();
 } catch (ConnectionException $e) {
     // We catch the error so the app DOES NOT crash. We use a fallback instead.
-    $rate = Cache::get('last_known_rate'); 
+    $rate = Cache::get('last_known_rate');
 }
 ```
 
@@ -329,9 +374,10 @@ try {
     DB::commit();
 } catch (Exception $e) {
     DB::rollBack(); // 1. Revert database changes
-    
+
     // 2. Throw a decorated exception so the package can log it and notify the user!
-    throw new DatabaseTransactionFailedException($e->getMessage());
+    //    Pass the original as $previous so its stack trace stays in the log.
+    throw new DatabaseTransactionFailedException(previous: $e);
 }
 ```
 
@@ -343,9 +389,9 @@ foreach ($users as $user) {
         $this->newsletterService->sendTo($user);
     } catch (EmailBouncedException $e) {
         // Log this specific failure, but DO NOT stop the loop!
-        // We can manually trigger the package's pipeline if we still want it reported:
-        app(\Isaidgitmenow\LaravelErrors\ErrorManager::class)->report($e);
-        
+        // Laravel's report() helper runs the full pipeline (Laravel's log line + the package reporters):
+        report($e);
+
         continue; // Process the next user
     }
 }

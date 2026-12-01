@@ -12,14 +12,15 @@ use Isaidgitmenow\LaravelErrors\Exceptions\InvalidConfigurationException;
 /**
  * Sursa unică pentru „ce clase au ce atribute".
  *
- * Producție:      bootstrap/cache/errors.php (scris de errors:cache). Lipsa lui + maparea activă = excepție la boot.
- * Non-producție:  scanare la boot, memoizată în cache-ul default pe max(filemtime) al căilor scanate
- *                 (modelul DiscoverEvents din Laravel; nu scriem în bootstrap/cache automat).
+ * Producție:      bootstrap/cache/errors.php (scris de errors:cache). Lipsa lui + maparea activă = excepție la boot,
+ *                 cu excepția comenzilor de mentenanță a cache-ului (errors:cache, optimize, package:discover...).
+ * Non-producție:  scanare la boot, memoizată în cache-ul default pe max(filemtime) al căilor scanate și al
+ *                 claselor părinte (modelul DiscoverEvents din Laravel; nu scriem în bootstrap/cache automat).
  * Orice clasă necunoscută (vendor): reflecție directă prin AttributeReader, memoizată per proces.
  */
 final class AttributeCache
 {
-    public const VERSION = '2.2.0';
+    public const VERSION = '2.3.0';   // 2.3: atribute moștenite + măști per metodă
 
     /** @var array<class-string, array<string, mixed>>|null */
     private ?array $classes = null;
@@ -111,7 +112,10 @@ final class AttributeCache
 
         if ($this->app->isProduction()) {
             $flags = (array) ($this->config['integrate_with_laravel'] ?? []);
-            if (in_array(true, $flags, true)) {
+            // Comenzile care construiesc/șterg cache-ul (errors:cache, optimize, package:discover...) nu au voie să moară
+            // aici — s-ar bloca exact comanda care repară lipsa fișierului. Nu au nevoie de atribute: primesc [].
+            // Orice alt proces (HTTP, Octane, queue:work, schedule) eșuează zgomotos, ca înainte.
+            if (in_array(true, $flags, true) && ! $this->isCacheMaintenanceCommand()) {
                 $why = ($stale ?? false) ? 'has an old version' : 'is missing';
                 throw new InvalidConfigurationException(
                     "laravel-errors: integrate_with_laravel is enabled but bootstrap/cache/errors.php {$why}. "
@@ -122,16 +126,79 @@ final class AttributeCache
             return [];
         }
 
-        // non-producție: scanare memoizată pe mtime; dacă store-ul e picat, scanăm nememoizat — nu murim în calea de eroare
+        // non-producție: scanare memoizată pe mtime; dacă store-ul e picat, scanăm nememoizat — nu murim în calea de eroare.
+        // Atributele se moștenesc, deci și clasele părinte din AFARA scan_paths invalidează memo-ul (ancestors).
         $paths = $this->scanner->resolvePaths((array) ($this->config['scan_paths'] ?? []));
         $key   = 'laravel-errors:scan:' . md5(implode('|', $paths) . ':' . $this->scanner->latestMtime($paths));
 
         try {
-            return $this->store->rememberForever($key, fn () => $this->scanner->scan($paths));
+            $memo = $this->store->get($key);
+            if (is_array($memo) && isset($memo['classes'], $memo['ancestors']) && self::fresh((array) $memo['ancestors'])) {
+                return (array) $memo['classes'];
+            }
         } catch (\Throwable $failure) {
             CriticalLog::once('laravel-errors: attribute scan could not be memoized', $failure);
-
-            return $this->scanner->scan($paths);
         }
+
+        $classes = $this->scanner->scan($paths);
+
+        try {
+            $this->store->forever($key, ['classes' => $classes, 'ancestors' => self::ancestorMtimes($this->scanner->scannedClasses())]);
+        } catch (\Throwable $failure) {
+            CriticalLog::once('laravel-errors: attribute scan could not be memoized', $failure);
+        }
+
+        return $classes;
+    }
+
+    /** Comenzi care trebuie să ruleze înainte ca bootstrap/cache/errors.php să existe (deploy, composer install). */
+    private const CACHE_MAINTENANCE_COMMANDS = [
+        'errors:cache', 'errors:clear', 'errors:doctor',
+        'optimize', 'optimize:clear', 'package:discover', 'clear-compiled',
+        'config:cache', 'config:clear', 'cache:clear', 'route:cache', 'route:clear',
+        'view:cache', 'view:clear', 'event:cache', 'event:clear',
+        'vendor:publish', 'list', 'help', 'about', 'env', 'down', 'up',
+    ];
+
+    private function isCacheMaintenanceCommand(): bool
+    {
+        if (! $this->app->runningInConsole()) {
+            return false;
+        }
+
+        $command = (new \Symfony\Component\Console\Input\ArgvInput())->getFirstArgument();
+
+        return $command === null || in_array($command, self::CACHE_MAINTENANCE_COMMANDS, true);   // null = `php artisan` → list
+    }
+
+    /**
+     * @param  list<class-string> $classes
+     * @return array<string, int|false>  fișierul fiecărei clase părinte (cu sursă PHP) → mtime
+     */
+    private static function ancestorMtimes(array $classes): array
+    {
+        $out = [];
+        foreach ($classes as $class) {
+            for ($ref = (new \ReflectionClass($class))->getParentClass(); $ref !== false; $ref = $ref->getParentClass()) {
+                $file = $ref->getFileName();
+                if ($file !== false) {
+                    $out[$file] = @filemtime($file);
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /** @param array<string, int|false> $ancestors */
+    private static function fresh(array $ancestors): bool
+    {
+        foreach ($ancestors as $file => $mtime) {
+            if (@filemtime($file) !== $mtime) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

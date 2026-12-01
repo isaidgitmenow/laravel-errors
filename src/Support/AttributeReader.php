@@ -22,6 +22,8 @@ use ReflectionProperty;
 
 /**
  * Singura clasă care face reflecție pe atributele pachetului.
+ * Atributele de clasă se moștenesc: PHP nu le moștenește, dar Handler-ul Laravel aplică map()/dontReport()/level()
+ * și subclaselor (instanceof), deci și pachetul trebuie să le vadă pe subclase. Clasa cea mai apropiată câștigă.
  * Produce un array normalizat, serializabil (cache-uibil), fără instanțe de atribute
  * — cu excepția RateLimit, care e readonly și mic; se stochează ca array și se reconstruiește.
  */
@@ -70,20 +72,31 @@ final class AttributeReader
             $data['audit'] = ['retention' => $i->retention, 'category' => $i->category];
         }
 
-        // #[WithContext] pe clasă (proprietăți) și pe metode publice
+        // #[WithContext] pe clasă: DOAR proprietățile listate explicit. Nicio captură automată — proprietățile publice
+        // moștenite (ex. ValidationException::$validator) ar scurge date nemascate în log/Sentry/audit.
         if ($a = $this->first($ref, WithContext::class)) {
             $i = $a->newInstance();
             $data['with_context']           = $i->properties;
-            $data['with_context_sensitive'] = $i->sensitive;   // ['iban' => 'last4'] pentru array-uri din metode
+            $data['with_context_sensitive'] = $i->sensitive;   // măștile de pe clasă: proprietăți listate + toate metodele
         }
-        $methods = [];
+        // #[WithContext] pe metode publice. Măștile de pe metodă se aplică DOAR cheilor întoarse de acea metodă.
+        $methods     = [];
+        $methodMasks = [];
         foreach ($ref->getMethods(ReflectionMethod::IS_PUBLIC) as $m) {
-            if ($m->getAttributes(WithContext::class) !== []) {
-                $methods[] = $m->getName();
+            $attrs = $m->getAttributes(WithContext::class);
+            if ($attrs === []) {
+                continue;
+            }
+            $methods[] = $m->getName();
+            if (($masks = $attrs[0]->newInstance()->sensitive) !== []) {
+                $methodMasks[$m->getName()] = $masks;
             }
         }
         if ($methods !== []) {
             $data['with_context_methods'] = $methods;
+        }
+        if ($methodMasks !== []) {
+            $data['with_context_method_sensitive'] = $methodMasks;
         }
 
         // #[Sensitive] pe proprietăți (inclusiv promovate). Cele ne-publice nu pot fi extrase de context() —
@@ -112,6 +125,8 @@ final class AttributeReader
     }
 
     /**
+     * Primul atribut de tipul dat, căutat pe clasă și apoi pe părinți (cea mai apropiată clasă câștigă).
+     *
      * @template T of object
      * @param  ReflectionClass<object> $ref
      * @param  class-string<T>         $attribute
@@ -119,8 +134,13 @@ final class AttributeReader
      */
     private function first(ReflectionClass $ref, string $attribute): ?\ReflectionAttribute
     {
-        $attrs = $ref->getAttributes($attribute);
+        for ($class = $ref; $class !== false; $class = $class->getParentClass()) {
+            $attrs = $class->getAttributes($attribute);
+            if ($attrs !== []) {
+                return $attrs[0];
+            }
+        }
 
-        return $attrs === [] ? null : $attrs[0];
+        return null;
     }
 }

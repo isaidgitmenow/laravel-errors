@@ -223,19 +223,20 @@ final class ExceptionInspector
             return self::$contextCache[$origin];
         }
 
-        $attrs  = self::attributes($origin);
-        $masks  = $attrs['sensitive'] ?? [];
-        $ctx    = [];
+        $attrs      = self::attributes($origin);
+        $masks      = $attrs['sensitive'] ?? [];                 // #[Sensitive] pe proprietăți
+        $classMasks = $attrs['with_context_sensitive'] ?? [];    // #[WithContext(sensitive: ...)] pe clasă
+        $ctx        = [];
 
         foreach ($attrs['with_context'] ?? [] as $property) {
             $found = false;
             $value = self::publicPropertyValue($origin, $property, $found);
             if ($found) {
-                $ctx[$property] = isset($masks[$property]) ? Masker::mask($value, $masks[$property]) : $value;
+                $mask           = $masks[$property] ?? $classMasks[$property] ?? null;
+                $ctx[$property] = $mask !== null ? Masker::mask($value, $mask) : $value;
             }
         }
 
-        $methodMasks = $attrs['with_context_sensitive'] ?? [];
         foreach ($attrs['with_context_methods'] ?? [] as $method) {
             if (! method_exists($origin, $method)) {
                 continue;
@@ -244,6 +245,8 @@ final class ExceptionInspector
             if (! is_array($result)) {
                 continue;
             }
+            // Măștile metodei au prioritate; cele de pe clasă se aplică tuturor metodelor.
+            $methodMasks = ($attrs['with_context_method_sensitive'][$method] ?? []) + $classMasks;
             foreach ($result as $k => $v) {
                 $ctx[$k] = isset($methodMasks[$k]) ? Masker::mask($v, $methodMasks[$k]) : $v;
             }

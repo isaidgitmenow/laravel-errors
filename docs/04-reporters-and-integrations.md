@@ -2,18 +2,50 @@
 
 ## 📢 Reporters
 
-Reporters determine how errors are logged or sent to external trackers (like Sentry or Flare). The pipeline loops through these sequentially.
+Reporters determine how errors are logged or sent to external trackers (like Sentry or Flare). The pipeline loops through these sequentially. A reporter that throws (for example a Slack webhook timing out) does not stop the pipeline: the failure is logged once per minute on the critical log and the next reporters, the `ExceptionReported` event and the `metrics` callable still run. Returning `false` from `report()` is still the way to stop the remaining reporters on purpose.
 
 - **`LogReporter`**:
-  Uses Laravel's core `Log` facade to route errors to specific channels defined by `#[ReportTo]`. In v2.0+, `LogReporter` is not in the default reporters list because Laravel's native logger is already automatically enriched via `context()` in `ErrorHandler::handle()`. Add `LogReporter` to `config('errors.reporters')` when using channel-specific routing via `#[ReportTo]`.
+  Uses Laravel's core `Log` facade to route errors to specific channels defined by `#[ReportTo]`. In v2.0+, `LogReporter` is not in the default reporters list because Laravel's native logger is already automatically enriched via `context()` in `ErrorHandler::handle()`. Add `LogReporter` to `config('errors.reporters')` when using channel-specific routing via `#[ReportTo]`. It **only** handles exceptions with a `#[ReportTo]` whose `environments` match; everything else is left to Laravel's own log line, so nothing is logged twice. An unknown channel name is reported once per minute as a configuration error on the critical log.
 - **`DebugbarReporter`**:
   Integrates with `barryvdh/laravel-debugbar`. It forces exceptions marked with `#[DontReport]` to still appear in the Debugbar's 'Exceptions' tab locally. It also dumps the sanitized `#[WithContext]` data directly into the 'Messages' tab.
 - **`XdebugReporter`**:
   A silent, purely local reporter that pushes `#[WithContext]` data directly to your IDE via `xdebug_notify()`. It bypasses rate limiting, ensuring you see the payload every time you refresh during debugging.
 - **`RateLimitedReporter`**:
-  A dynamic proxy wrapper. The `ErrorManager` automatically wraps any reporter with this class if the exception carries the `#[RateLimit]` attribute. It uses Laravel's `RateLimiter` facade to suppress duplicate logs within the specified interval, saving API quota for Sentry/Flare.
+  A dynamic proxy wrapper. The `ErrorManager` automatically wraps every reporter (except those implementing `BypassesRateLimiting`, such as `XdebugReporter`, `DebugbarReporter` and `AuditReporter`) with this class if the exception carries the `#[RateLimit]` attribute. It counts occurrences in a fixed window in your default cache store to suppress duplicate reports within the specified interval, saving API quota for Sentry/Flare. If the cache store is down, it fails open and reports.
 - **`AuditReporter`**:
   Detects exceptions decorated with `#[Audit]` and dispatches them to configured `AuditSink` implementations (database or log channels). When `errors.audit.enabled` is `true`, `AuditReporter` is automatically injected into the pipeline by `ErrorsServiceProvider` without requiring manual entry in `errors.reporters`.
+
+---
+
+## 📊 Metrics Hook (`errors.metrics`)
+
+Every reported exception dispatches an `ExceptionReported` event. To feed a metrics backend without writing a listener yourself, point `errors.metrics` at an invokable class (or a Closure, if you do not cache your config):
+
+```php
+// config/errors.php
+'metrics' => \App\Errors\ErrorMetrics::class,
+```
+
+```php
+namespace App\Errors;
+
+use Isaidgitmenow\LaravelErrors\Events\ExceptionReported;
+
+final class ErrorMetrics
+{
+    public function __invoke(ExceptionReported $event): void
+    {
+        // Send to your metrics backend (StatsD, Prometheus, Datadog...)
+        app(MetricsClient::class)->increment('errors', [
+            'code'   => $event->errorCode ?? 'none',
+            'status' => $event->httpStatus,
+            'level'  => $event->logLevel,
+        ]);
+    }
+}
+```
+
+The event carries `exception`, `errorId`, `errorCode`, `httpStatus`, `logLevel`, `sanitizedContext` and `reportersRun`. If the callable throws (metrics backend down), the failure is logged once per minute and your application's own `ExceptionReported` listeners still run.
 
 ---
 
@@ -32,7 +64,7 @@ LOG_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/T00000000/B00000000/XXXXX
 ```
 
 ### 2. Attach the Attribute
-Simply add the `#[ReportTo('slack')]` attribute to any exception you want to send to Slack. 
+Simply add the `#[ReportTo('slack')]` attribute to any exception you want to send to Slack.
 
 ```php
 namespace App\Exceptions;
@@ -47,7 +79,7 @@ class CriticalPaymentException extends Exception
 }
 ```
 
-The `LogReporter` will automatically detect the attribute and route the exception through `Log::channel('slack')->error(...)`. You can even route to multiple channels simultaneously using `#[ReportTo(['slack', 'daily'])]`.
+Add `LogReporter` to `errors.reporters` (it is not enabled by default). It then detects the attribute and routes the exception through `Log::channel('slack')->log(...)`, at the exception's log level (`error` unless `#[LogAs]` or `#[HttpCode]` says otherwise). You can even route to multiple channels simultaneously using `#[ReportTo(['slack', 'daily'])]`.
 
 ---
 
@@ -80,8 +112,8 @@ class NightWatchReporter implements ErrorReporterInterface
 
     public function report(Throwable $e): bool
     {
-        // Extract context added via #[WithContext]
-        $context = ExceptionInspector::context($e);
+        // Extract context added via #[WithContext], masked and passed through the `sanitize` list
+        $context = ExceptionInspector::sanitizedContext($e);
 
         // Send the error to NightWatch via their API
         Http::withToken(config('services.nightwatch.token'))
@@ -94,29 +126,27 @@ class NightWatchReporter implements ErrorReporterInterface
             ]);
 
         // Return true to allow other reporters (like LogReporter) to also run
-        return true; 
+        return true;
     }
 }
 ```
 
 ### 2. Register the Reporter
-To enable your `NightWatchReporter`, register it in the `boot` method of your `AppServiceProvider`.
+To enable your `NightWatchReporter`, add it to `errors.reporters` in `config/errors.php`, or register it in the `boot` method of your `AppServiceProvider`:
 
 ```php
 namespace App\Providers;
 
 use Illuminate\Support\ServiceProvider;
-use Isaidgitmenow\LaravelErrors\ErrorManager;
+use Isaidgitmenow\LaravelErrors\Facades\LaravelErrors;
 use App\Exceptions\Reporters\NightWatchReporter;
 
 class AppServiceProvider extends ServiceProvider
 {
     public function boot(): void
     {
-        $this->app->resolving(ErrorManager::class, function (ErrorManager $manager) {
-            // Register NightWatch to run alongside the default LogReporter
-            $manager->addReporter(NightWatchReporter::class);
-        });
+        // Runs before the reporters configured in errors.reporters
+        LaravelErrors::addReporter(NightWatchReporter::class);
     }
 }
 ```
@@ -201,9 +231,9 @@ If this exception is thrown, you don't need to check your log files. Just open t
 
 ### 2. Seeing Suppressed Errors Locally
 
-Normally, if you decorate an exception with `#[DontReport]`, it is completely ignored by all reporters (it won't go to your log files, Sentry, Flare, etc.). 
+Normally, if you decorate an exception with `#[DontReport]`, it is completely ignored by all reporters (it won't go to your log files, Sentry, Flare, etc.).
 
-However, during local development, this can be confusing because the error happens silently. The `ErrorManager` is smart enough to bypass the `DontReport` rule **specifically for the Debugbar**. 
+However, during local development, this can be confusing because the error happens silently. The `ErrorManager` is smart enough to bypass the `DontReport` rule **specifically for the Debugbar**.
 
 ```php
 use Isaidgitmenow\LaravelErrors\Attributes\DontReport;
@@ -262,7 +292,7 @@ First, ensure your channels are configured in Laravel's native `config/logging.p
         'path' => storage_path('logs/payments.log'),
         'level' => 'debug',
     ],
-    
+
     'webhooks' => [
         'driver' => 'daily',
         'path' => storage_path('logs/webhooks.log'),
@@ -289,9 +319,14 @@ class PaymentDeclinedException extends Exception {}
 class WebhookSignatureInvalidException extends Exception {}
 ```
 
-When these exceptions are thrown, the `LogReporter` bypasses the default channel and explicitly routes the message (and context) only to the channels you specified:
-- `PaymentDeclinedException` will ONLY be written to `storage/logs/payments.log`.
-- `WebhookSignatureInvalidException` will be written to `storage/logs/webhooks-2023-10-25.log` AND sent as a message to your Slack workspace.
+When these exceptions are thrown, the `LogReporter` routes the message (and context) to the channels you specified:
+- `PaymentDeclinedException` is written to `storage/logs/payments.log`.
+- `WebhookSignatureInvalidException` is written to `storage/logs/webhooks-2023-10-25.log` AND sent as a message to your Slack workspace.
+
+Laravel still writes its own line to the default channel. Suppressing it would require the report callback to return `false`, which would also stop every reporter registered after the package (Sentry, for example). Exceptions **without** `#[ReportTo]` are not handled by `LogReporter` at all: Laravel's native logger already records them, so they are not logged twice.
+
+> [!NOTE]
+> If a `#[ReportTo]` channel is also part of your default `stack`, that channel receives the exception twice (once from `LogReporter`, once from Laravel). Route to channels outside the default stack to avoid it.
 
 ---
 
@@ -322,11 +357,11 @@ class AlwaysReportedException extends \Exception {}
 
 ### How it works
 
-When `ExceptionInspector::reportToChannels()` is called by the `LogReporter`, it reads the `environments` list from the attribute. If the list is non-empty, it calls `app()->environment($environments)` against the current `APP_ENV`. If the environment doesn't match, it returns `null` instead of the channel list, and the `LogReporter` skips reporting entirely.
+When `ExceptionInspector::reportToChannels()` is called by the `LogReporter`, it reads the `environments` list from the attribute. If the list is non-empty, it calls `app()->environment($environments)` against the current `APP_ENV`. If the environment doesn't match, it returns `null` instead of the channel list, and the `LogReporter` skips the channel routing. Laravel's own default log line is still written.
 
 ```
-APP_ENV=local  → #[ReportTo('slack', environments: ['production'])] → null (suppressed)
-APP_ENV=production → same attribute → ['slack'] (reported)
+APP_ENV=local  → #[ReportTo('slack', environments: ['production'])] → null (not routed to Slack)
+APP_ENV=production → same attribute → ['slack'] (routed to Slack)
 ```
 
 ### Combining with other attributes
@@ -380,15 +415,16 @@ Enable auditing in `config/errors.php`:
 ```php
 'audit' => [
     'enabled'     => true,
-    'sink'        => 'database',     // 'database' or 'log_channel'
-    'table'       => 'error_audit',  // migration provided: create_error_audit_log_table
+    'sink'        => 'database',     // 'database', 'log_channel' or a class implementing AuditSink
+    'table'       => 'error_audit',  // used by the published migrations and the database sink
     'log_channel' => 'audit',
     'sinks'       => [],             // optional multi-sink: ['database', 'log_channel']
 ],
 ```
 
-Run the package migrations:
+Publish and run the package migrations:
 ```bash
+php artisan vendor:publish --tag="errors-migrations"
 php artisan migrate
 ```
 
@@ -407,11 +443,14 @@ class FraudDetectedException extends \Exception {}
 
 When thrown, the `AuditReporter` persists an `AuditRecord` containing:
 - Unique ULID `error_id`
-- Timestamp and environment
 - Exception class and message
-- Retention policy string (`7 years`) and category (`billing`)
+- HTTP status, error code and log level
+- Category (`billing`), retention policy string (`7 years`) and the computed `retain_until` date
 - Sanitized `#[WithContext]` payload
-- Request URL, IP address, and authenticated user ID (if available)
+- Authenticated user ID and request ID (the `X-Request-Id` header or the route fingerprint), when available
+- `occurred_at` timestamp
+
+A sink that fails is logged on the critical log and does not stop the other sinks.
 
 Even if the exception is decorated with `#[DontReport]`, the `AuditReporter` (which implements `ReportsIgnoredExceptions`) still executes, guaranteeing that compliance records are never lost.
 

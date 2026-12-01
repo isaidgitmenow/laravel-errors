@@ -44,8 +44,9 @@ return [
     |   1. Clear cache:  php artisan errors:clear && php artisan config:clear
     |   2. Rebuild cache: php artisan optimize
     |
-    | PRODUCTION: bootstrap/cache/errors.php is REQUIRED when any flag is true.
-    | Run `php artisan errors:cache` during deploy (or `optimize`).
+    | PRODUCTION: bootstrap/cache/errors.php is REQUIRED for HTTP requests when
+    | any flag is true. Run `php artisan errors:cache` during deploy (or
+    | `optimize`). Console commands never fail on a missing cache: they scan.
     */
     'integrate_with_laravel' => [
         'map_http_code'  => false,    // map() per class: translate attributes to HttpExceptionInterface
@@ -248,21 +249,21 @@ return [
     'json_formatter'   => null,
     'livewire_handler' => null,
     'filament_handler' => null,
-    'metrics'          => null,   // Closure | class-string invokable | null — receives ExceptionReported (MetricsListener)
+    'metrics'          => null,   // Closure | class-string invokable | null — called with every ExceptionReported event
 
     /*
     |--------------------------------------------------------------------------
     | Web Renderer
     |--------------------------------------------------------------------------
     */
-    'web_renderer' => ['prefer_laravel_views' => true],   // errors::{status} of Laravel before package view
+    'web_renderer' => ['prefer_laravel_views' => true],   // true: Laravel's errors::{status} before the package view; false: package view first
 
     /*
     |--------------------------------------------------------------------------
     | Inertia
     |--------------------------------------------------------------------------
     */
-    'inertia_mode'            => 'page',    // page | flash | respond  ('redirect' alias for page; 'props' throws at boot)
+    'inertia_mode'            => 'page',    // page | flash  ('redirect' alias for page; 'respond' deprecated alias for page; others throw at boot)
     'inertia_error_component' => 'ErrorPage',
 
     /*

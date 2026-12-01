@@ -13,8 +13,9 @@ use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 /**
- * Web renderer: tries app views (errors.{status}), then Laravel views (errors::{status}),
- * then package view (laravel-errors::error), then returns null (let Laravel handle it).
+ * Web renderer: tries app views (errors.{status}), then Laravel views (errors::{status}) and the
+ * package view (laravel-errors::error) — in that order, or reversed with web_renderer.prefer_laravel_views
+ * = false — then returns null (let Laravel handle it).
  *
  * N-03: $message is escaped in fallback HTML to prevent XSS. The preferred path is to
  * return null when no views exist so Laravel's own error page renders.
@@ -38,15 +39,16 @@ final class WebRenderer implements ExceptionRendererInterface
             return response()->view("errors.{$status}", $data, $status);
         }
 
-        // 2. Laravel's default error views (after Handler::registerErrorViewPaths())
-        if (view()->exists("errors::{$status}")) {
-            return response()->view("errors::{$status}", $data, $status);
+        // 2-3. Laravel's default error views (after Handler::registerErrorViewPaths()) and the package view.
+        $candidates = ["errors::{$status}", 'laravel-errors::error'];
+        if (! ($this->config['web_renderer']['prefer_laravel_views'] ?? true)) {
+            $candidates = array_reverse($candidates);
         }
 
-        // 3. Package view
-        /** @phpstan-ignore method.impossibleType (Larastan cannot resolve package-namespaced views statically) */
-        if (view()->exists('laravel-errors::error')) {
-            return response()->view('laravel-errors::error', $data, $status);
+        foreach ($candidates as $view) {
+            if (view()->exists($view)) {
+                return response()->view($view, $data, $status);
+            }
         }
 
         // 4. Return null → let Laravel handle it with its own error pages

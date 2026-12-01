@@ -6,10 +6,6 @@ parameters:
     paths:
         - src
 
-    excludePaths:
-        - src/Integrations/Livewire/ExceptionHook.php
-        - src/Integrations/Sentry/AttributesEventProcessor.php
-
     phpVersion: 80400
 
     ignoreErrors:

@@ -31,18 +31,19 @@ final class RateLimitedReporter implements ErrorReporterInterface
             return $this->inner->report($e);
         }
 
+        // Doar decizia stă în try: o excepție a reporterului interior NU e o eroare de cache și nu are voie să
+        // ajungă în catch-ul fail-open — ar provoca un al doilea apel report() pentru aceeași excepție.
         try {
             $key = RateLimitKey::for($e, $limit->by, $this->inner::class);
             $ttl = now()->addMinutes($limit->intervalInMinutes);
 
-            if (Cache::add($key, 1, $ttl)) {
-                return $this->inner->report($e);
-            }
-            if ((int) Cache::increment($key) > $limit->max) {
-                return true;   // suprimat, fără a opri pipeline-ul
-            }
+            $suppressed = ! Cache::add($key, 1, $ttl) && (int) Cache::increment($key) > $limit->max;
         } catch (Throwable) {
-            // F-27: cache indisponibil → nu putem limita → NU suprimăm. Fail-open.
+            $suppressed = false;   // F-27: cache indisponibil → nu putem limita → NU suprimăm. Fail-open.
+        }
+
+        if ($suppressed) {
+            return true;   // suprimat, fără a opri pipeline-ul
         }
 
         return $this->inner->report($e);

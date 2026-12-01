@@ -17,7 +17,7 @@
 <body>
     <div class="container">
         <h1>{{ $status }}</h1>
-        <p>{{ e($message) }}</p>
+        <p>{{ $message }}</p>
         @if(!empty($error_id))
             <div class="error-id">Reference: {{ $error_id }}</div>
         @endif

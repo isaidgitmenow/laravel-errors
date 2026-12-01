@@ -5,24 +5,27 @@
 The package uses a Strategy Pipeline to automatically identify the request type and return the correct format so your frontend SPAs don't break on a 500 error.
 
 ### 🛡️ Filament Panels
-- **`FilamentDetector`**: Matches requests by checking if there is an active Filament panel running (`\Filament\Facades\Filament::getCurrentPanel() !== null`). This works flawlessly regardless of your custom routing structure!
-- **`FilamentRenderer`**: Executes a native Filament `Notification::make()->send()` to trigger a native error Toast Notification inside the Filament UI without breaking the panel. It then returns a standard JSON response to gracefully conclude the Livewire lifecycle.
+- **`FilamentDetector`**: Matches requests inside the path of the active Filament panel (`\Filament\Facades\Filament::getCurrentPanel()`).
+- **`FilamentRenderer`**: Sends a native Filament `Notification` (title = the public message, `danger()`), or calls your `filament_handler` instead. For AJAX/Livewire requests it returns the JSON error payload; for full-page requests it returns `null` so Laravel renders the page.
+
+> [!NOTE]
+> Filament pages are Livewire components, and `LivewireDetector` comes before `FilamentDetector` in the default `contexts` order. Exceptions thrown inside Livewire **actions** are handled by the Livewire hook (see below), which also shows the Filament notification when a panel is active.
 
 ### ⚡ Livewire
 - **`LivewireDetector`**: Matches requests carrying the `X-Livewire` header. Implements `InteractiveContextDetector`, which tells the `ErrorManager` to keep control even in debug mode (instead of yielding to Ignition).
-- **`LivewireRenderer`**: Returns a structured JSON response containing the error message. Livewire parses this natively, preventing full-page HTML crash dumps from destroying Livewire component state.
+- **`LivewireRenderer`**: Returns the JSON error payload (`message`, `errors`, `code`, `error_id`) with the right status, preventing full-page HTML crash dumps from destroying Livewire component state. With the default `livewire_mode => 'hook'`, exceptions thrown inside component **actions** are handled earlier by the Livewire hook (see the Livewire section below); the renderer handles the rest (mount, hydrate, render).
 
 ### ⚛️ Inertia.js (Vue/React/Svelte)
 - **`InertiaDetector`**: Matches requests carrying the `X-Inertia` header. Implements `InteractiveContextDetector`, which tells the `ErrorManager` to keep control even in debug mode (instead of yielding to Ignition).
-- **`InertiaRenderer`**: Depending on your `inertia_mode` config (`page` by default, or `flash`), it either renders a dedicated error component via `Inertia::render()` or redirects back with error data in session flash via `back()->with('error', $payload)`.
+- **`InertiaRenderer`**: Depending on your `inertia_mode` config (`page` by default, or `flash`), it either renders a dedicated error component via `Inertia::render()` or redirects back with error data in session flash via `back()->with('error', $payload)`. `'redirect'` is an alias for `'page'`; `'respond'` is a deprecated alias for `'page'`.
 
 ### 🔌 API Requests
-- **`ApiDetector`**: Matches requests calling `wantsJson()` or paths matching `api/*`.
-- **`ApiRenderer`**: By default, it natively implements the **RFC 9457 Problem Details** standard for HTTP APIs (`application/problem+json`). The payload automatically includes `title`, `status`, `type`, `error_id`, and `instance`. You can completely customize this structure using the `HandlerSlots` registry if your frontend requires a different format.
+- **`ApiDetector`**: Matches requests where `expectsJson()` is true, paths under one of the `api_prefixes` (default `api/*`), or whatever your `LaravelErrors::renderJsonWhen()` callbacks decide.
+- **`ApiRenderer`**: Returns `{ "message", "errors": [], "code", "error_id" }` by default. Set `problem_details.enabled` to `true` for the **RFC 9457 Problem Details** format (`application/problem+json`), or set `json_formatter` to build your own payload.
 
 ### 🌐 Standard Web Requests
 - **`WebDetector`**: The fallback detector that always returns `true` if no other context matched.
-- **`WebRenderer`**: Resolves views in priority order: first `errors.{$status}` (application published views), then `errors::{$status}` (Laravel standard error views), then `laravel-errors::error` (packaged template). If none exist, returns `null` to let Laravel handle it natively.
+- **`WebRenderer`**: Resolves views in priority order: first `errors.{$status}` (application published views), then `errors::{$status}` (Laravel standard error views) and `laravel-errors::error` (packaged template), in that order unless `web_renderer.prefer_laravel_views` is `false`. If none exist, returns `null` to let Laravel handle it natively.
 
 ---
 
@@ -36,6 +39,24 @@ The `WebRenderer` resolves Blade templates using an orderly fallback chain:
 2. **Laravel vendor views**: `errors::{status}` (registered by Laravel's error view paths)
 3. **Package fallback view**: `laravel-errors::error` (shipped with the package)
 4. **Laravel core fallback**: returns `null` if none exist, allowing Laravel's native handler to render its default page.
+
+Steps 2 and 3 swap when you prefer the package page over Laravel's default error views:
+
+```php
+// config/errors.php
+'web_renderer' => ['prefer_laravel_views' => false],   // laravel-errors::error before errors::{status}
+```
+
+To customise the package page, publish it and edit `resources/views/vendor/laravel-errors/error.blade.php`:
+
+```bash
+php artisan vendor:publish --tag="laravel-errors-views"
+```
+
+The view receives `$status`, `$message` (already safe to print with `{{ $message }}`), `$error_id` and, in debug mode, `$context`.
+
+> [!NOTE]
+> Earlier versions published the view to `resources/views/vendor/errors`. A customised `error.blade.php` there is still used, as long as `resources/views/vendor/laravel-errors` does not exist.
 
 For example, if you define a custom exception with a 404 HTTP code:
 
@@ -69,7 +90,7 @@ You just need to create the Blade file:
 
 ## 📡 API Renderer Example
 
-When an exception is thrown during an API request (detected via `wantsJson()` or an `api/*` route), the `ApiRenderer` automatically takes over and formats the response according to the **RFC 9457 Problem Details** standard.
+When an exception is thrown during an API request (a request that expects JSON, or an `api/*` route), the `ApiRenderer` automatically takes over.
 
 For example, using a custom exception:
 
@@ -82,42 +103,81 @@ use Isaidgitmenow\LaravelErrors\Attributes\TranslatedMessage;
 class SubscriptionExpiredException extends \Exception {}
 ```
 
-If a client makes a JSON request and this exception is thrown, they will receive a clean `422 Unprocessable Entity` response with the `application/problem+json` content type:
+If a client makes a JSON request and this exception is thrown, they receive a `422` response:
 
 ```json
 {
-    "title": "SubscriptionExpiredException",
-    "status": 422,
-    "type": "https://httpstatuses.com/422",
-    "detail": "Your subscription has expired. Please renew to continue.",
-    "error_id": "01H2X6K9AB1Y4M8PQR7VWXYZ09",
-    "instance": "/api/billing/checkout"
+    "message": "Your subscription has expired. Please renew to continue.",
+    "errors": [],
+    "code": "HTTP_422",
+    "error_id": "01H2X6K9AB1Y4M8PQR7VWXYZ09"
 }
 ```
 
-The `error_id` is a ULID injected automatically by `ErrorIdentity`, making it incredibly easy to find this exact failure in your logs.
+`code` is the `#[ErrorCode]` when the class has one, otherwise `HTTP_{status}`. The `error_id` is a ULID injected automatically by `ErrorIdentity`, making it incredibly easy to find this exact failure in your logs.
+
+### RFC 9457 Problem Details
+
+Enable Problem Details in `config/errors.php`:
+
+```php
+'problem_details' => [
+    'enabled'        => true,
+    'legacy_message' => true,   // keep the `message` key next to the RFC fields
+],
+```
+
+The same exception then returns `application/problem+json`:
+
+```json
+{
+    "type": "about:blank",
+    "title": "Unprocessable Content",
+    "status": 422,
+    "detail": "Your subscription has expired. Please renew to continue.",
+    "instance": "/api/billing/checkout",
+    "code": "HTTP_422",
+    "error_id": "01H2X6K9AB1Y4M8PQR7VWXYZ09",
+    "message": "Your subscription has expired. Please renew to continue."
+}
+```
+
+With an `#[ErrorCode('SUBSCRIPTION_EXPIRED')]`, `type` becomes `{type_base_url}/subscription-expired` (default base: `APP_URL/errors`) and `title` becomes `Subscription Expired`, unless the attribute sets them.
 
 ### Customizing the API Response Format
 
-If your frontend expects a different JSON structure (e.g., standard `{ "message": "...", "errors": [] }`), you can completely customize the payload globally by registering a closure in your AppServiceProvider using the `HandlerSlots` instance:
+If your frontend expects a different JSON structure, point `json_formatter` at an invokable class (or a Closure, if you do not cache your config). It receives the exception and the request and returns the array to send; the status code is still taken from the exception:
 
 ```php
-use Isaidgitmenow\LaravelErrors\Support\HandlerSlots;
-use Illuminate\Http\Request;
+// config/errors.php
+'json_formatter' => \App\Errors\ApiErrorFormatter::class,
+```
 
-public function boot()
+```php
+namespace App\Errors;
+
+use Illuminate\Http\Request;
+use Isaidgitmenow\LaravelErrors\ExceptionInspector;
+use Isaidgitmenow\LaravelErrors\Support\MessageResolver;
+use Throwable;
+
+final class ApiErrorFormatter
 {
-    app(HandlerSlots::class)->onRenderJson(function (Request $request, \Throwable $e) {
+    public function __invoke(Throwable $e, Request $request): array
+    {
+        $status = ExceptionInspector::httpCode($e);
+
         return [
             'success' => false,
-            'error_type' => class_basename($e),
-            'developer_message' => $e->getMessage(),
-            // You can even extract specific attributes
-            'meta' => \Isaidgitmenow\LaravelErrors\ExceptionInspector::context($e),
+            'error'   => MessageResolver::public($e, $status, config('errors')),   // never leaks internal messages
+            'code'    => ExceptionInspector::errorCode($e),
+            'meta'    => ExceptionInspector::sanitizedContext($e),
         ];
-    });
+    }
 }
 ```
+
+`json_formatter` takes precedence over `problem_details`.
 
 ---
 
@@ -128,47 +188,69 @@ public function boot()
 
 A common pain point in Livewire development is that a backend `500 Server Error` often results in a full HTML stack trace being injected directly into your component's DOM, breaking the page entirely.
 
-The `LivewireDetector` intercepts requests containing the `X-Livewire` header. When an exception occurs, the `LivewireRenderer` takes over and formats the error safely so Livewire doesn't crash.
+The package handles Livewire in one of two modes (`livewire_mode` in `config/errors.php`):
+
+- **`'hook'` (default)**: a Livewire component hook catches exceptions thrown inside component **actions** (button clicks, form submits). It reports the exception, dispatches a `laravel-errors:error` browser event with `status`, `message`, `errorId` and `code`, shows a Filament notification when a panel is active, and stops the exception so the component keeps its state. Exceptions during mount, hydrate or render, pass-through exceptions, and everything in debug mode (when `respect_debug_mode` is on) continue to Laravel's handler, where the `LivewireRenderer` returns the JSON payload.
+- **`'json'`**: every exception in a request with the `X-Livewire` header goes to the `LivewireRenderer`, which returns the JSON payload.
 
 ### Basic Usage
 
-You don't need to change anything in your components. If you throw a decorated exception inside a Livewire method:
+You don't need to change anything in your components. If you throw a decorated exception inside a Livewire action:
 
 ```php
+use Isaidgitmenow\LaravelErrors\Attributes\HttpCode;
 use Isaidgitmenow\LaravelErrors\Attributes\TranslatedMessage;
 use Livewire\Component;
+
+#[HttpCode(402)]
+#[TranslatedMessage('checkout.insufficient_funds')]
+class InsufficientFundsException extends \RuntimeException {}
 
 class CheckoutForm extends Component
 {
     public function processPayment()
     {
         // ... payment fails
-        
-        // This exception is caught by the LivewireRenderer
-        throw new #[TranslatedMessage('checkout.insufficient_funds')] \Exception();
+        throw new InsufficientFundsException();
     }
 }
 ```
 
-The package catches the error and returns a clean JSON response containing the message, preserving the interactive state of the rest of the page.
+Listen for the event anywhere on the page to show a toast:
 
-### Customizing the Livewire Handler
+```js
+document.addEventListener('laravel-errors:error', (event) => {
+    const { status, message, errorId } = event.detail;
+    showToast(`${message} (ref: ${errorId})`);
+});
+```
 
-You might want to trigger a frontend notification (like a Toast or a SweetAlert) when an error occurs during a Livewire request, rather than just returning a response. You can configure a global closure by registering it with `HandlerSlots`:
+### Customizing the Livewire Renderer
+
+To run your own code whenever the `LivewireRenderer` handles an exception, set `livewire_handler` to an invokable class (or a Closure, if you do not cache your config). It receives the exception and the request; the JSON response is still returned afterwards:
 
 ```php
-use Isaidgitmenow\LaravelErrors\Support\HandlerSlots;
+// config/errors.php
+'livewire_handler' => \App\Errors\LivewireErrorHandler::class,
+```
+
+```php
+namespace App\Errors;
+
 use Illuminate\Http\Request;
 use Isaidgitmenow\LaravelErrors\ExceptionInspector;
+use Isaidgitmenow\LaravelErrors\Support\MessageResolver;
+use Throwable;
 
-public function boot()
+final class LivewireErrorHandler
 {
-    app(HandlerSlots::class)->onRenderLivewire(function (Request $request, \Throwable $e) {
-        $message = ExceptionInspector::translatedMessage($e) ?? $e->getMessage();
-        
+    public function __invoke(Throwable $e, Request $request): void
+    {
+        $message = MessageResolver::public($e, ExceptionInspector::httpCode($e), config('errors'));
+
         // Flash the error to the session so a global Toast component can display it
         session()->flash('error', $message);
-    });
+    }
 }
 ```
 
@@ -179,9 +261,9 @@ public function boot()
 
 ## 🛡️ Filament Renderer Example
 
-In a Filament Admin panel, an unhandled exception usually results in an ugly modal containing a full Ignition stack trace, or worse, a broken UI state. 
+In a Filament Admin panel, an unhandled exception usually results in an ugly modal containing a full Ignition stack trace, or worse, a broken UI state.
 
-The `FilamentDetector` automatically intercepts requests made inside your Filament paths. The `FilamentRenderer` then dynamically uses Filament's native Notification system to display the error, keeping your admin panel beautiful and interactive.
+Filament actions run inside Livewire components, so with the default `livewire_mode => 'hook'` the Livewire hook handles them and, because a panel is active, also sends Filament's native notification. Other requests inside your panel paths are matched by the `FilamentDetector` and handled by the `FilamentRenderer`.
 
 ### Basic Usage
 
@@ -191,6 +273,9 @@ You can throw a decorated exception directly inside a Filament Action, Resource,
 use Isaidgitmenow\LaravelErrors\Attributes\TranslatedMessage;
 use Filament\Actions\Action;
 
+#[TranslatedMessage('invoices.creation_failed')]
+class InvoiceCreationFailedException extends \RuntimeException {}
+
 class CreateInvoiceAction extends Action
 {
     protected function setUp(): void
@@ -199,45 +284,50 @@ class CreateInvoiceAction extends Action
 
         $this->action(function () {
             // ... invoice creation fails
-            
-            throw new #[TranslatedMessage('invoices.creation_failed')] \RuntimeException();
+            throw new InvoiceCreationFailedException();
         });
     }
 }
 ```
 
-The `FilamentRenderer` catches this exception and natively executes:
+The package then executes:
 ```php
 \Filament\Notifications\Notification::make()
-    ->title(__('Error'))
-    ->body('The translated invoice creation failed message')
+    ->title('The translated invoice creation failed message')
     ->danger()
     ->send();
 ```
-The user simply sees a red Toast Notification in the corner of their screen!
+The user simply sees a red notification in the corner of their screen!
 
-### Customizing the Filament Handler
+### Customizing the Filament Renderer
 
-If you want to customize how the notification looks, or if you want to perform other actions when an error occurs in Filament, you can define a handler via `HandlerSlots`:
+To replace the default notification sent by the `FilamentRenderer`, set `filament_handler` to an invokable class (or a Closure, if you do not cache your config). It receives the exception and the request, and the default notification is then skipped:
 
 ```php
-use Isaidgitmenow\LaravelErrors\Support\HandlerSlots;
+// config/errors.php
+'filament_handler' => \App\Errors\FilamentErrorHandler::class,
+```
+
+```php
+namespace App\Errors;
+
+use Filament\Notifications\Notification;
 use Illuminate\Http\Request;
 use Isaidgitmenow\LaravelErrors\ExceptionInspector;
-use Filament\Notifications\Notification;
+use Isaidgitmenow\LaravelErrors\Support\MessageResolver;
+use Throwable;
 
-public function boot()
+final class FilamentErrorHandler
 {
-    app(HandlerSlots::class)->onRenderFilament(function (Request $request, \Throwable $e) {
-        $message = ExceptionInspector::translatedMessage($e) ?? $e->getMessage();
-        
+    public function __invoke(Throwable $e, Request $request): void
+    {
         Notification::make()
             ->title('Oops! Something went wrong.')
-            ->body($message)
-            ->warning() // Make it a warning instead of danger
-            ->duration(10000) // Stay on screen longer
+            ->body(MessageResolver::public($e, ExceptionInspector::httpCode($e), config('errors')))
+            ->warning()          // Make it a warning instead of danger
+            ->duration(10000)    // Stay on screen longer
             ->send();
-    });
+    }
 }
 ```
 
@@ -328,6 +418,9 @@ You can then display an inline notification or toast in your layout without leav
 
 > [!WARNING]
 > The obsolete `'props'` mode (`Inertia::share()`) was removed in version 2.0 because global shared props do not survive HTTP redirects reliably. Setting `inertia_mode => 'props'` explicitly throws an `InvalidConfigurationException` at application boot.
+
+> [!NOTE]
+> `inertia_mode => 'respond'` was accepted in earlier versions but never implemented. It now behaves exactly like `'page'` and triggers an `E_USER_DEPRECATED` notice (logged to Laravel's `deprecations` channel). Switch to `'page'` or `'flash'`. Any other unknown value throws an `InvalidConfigurationException` at boot.
 
 ---
 

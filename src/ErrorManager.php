@@ -74,12 +74,20 @@ final class ErrorManager implements ErrorManagerInterface
 
                 $reporter = $this->wrapWithRateLimit($reporter, $e);
 
-                if (! $reporter->shouldReport($e)) {
+                // Un reporter căzut (Slack timeout, StatsD jos) nu are voie să-i oprească pe cei de după
+                // (ex. AuditReporter), nici evenimentul ExceptionReported / metrics.
+                try {
+                    if (! $reporter->shouldReport($e)) {
+                        continue;
+                    }
+
+                    $result = $reporter->report($e);
+                } catch (Throwable $failure) {
+                    CriticalLog::once('laravel-errors reporter failed', $failure, ['reporter' => $reporterClass, 'for' => $e::class]);
                     continue;
                 }
 
-                $ran[]  = $reporterClass;
-                $result = $reporter->report($e);
+                $ran[] = $reporterClass;
 
                 if ($result === false) {
                     break;
@@ -116,7 +124,7 @@ final class ErrorManager implements ErrorManagerInterface
 
             [$detector, $rendererClass] = $this->matchContext($e, $request);
 
-            if ($this->shouldYieldToIgnition($detector, $request)) {
+            if ($this->shouldYieldToIgnition($detector, $request, $e)) {
                 return null;
             }
 
@@ -245,7 +253,7 @@ final class ErrorManager implements ErrorManagerInterface
     }
 
     // N-14: Reuse HandlerSlots::shouldRenderJson() instead of inconsistent ajax()/wantsJson()
-    private function shouldYieldToIgnition(?ContextDetectorInterface $detector, Request $request): bool
+    private function shouldYieldToIgnition(?ContextDetectorInterface $detector, Request $request, Throwable $e): bool
     {
         if (! $this->cfg('respect_debug_mode', true) || ! app()->hasDebugModeEnabled()) {
             return false;
@@ -255,7 +263,8 @@ final class ErrorManager implements ErrorManagerInterface
             return false;
         }
 
-        return ! app(HandlerSlots::class)->shouldRenderJson($request, new \RuntimeException());
+        // Excepția reală: callback-urile renderJsonWhen() decid adesea după tipul ei.
+        return ! app(HandlerSlots::class)->shouldRenderJson($request, $e);
     }
 
     private function pushContext(Throwable $e): void

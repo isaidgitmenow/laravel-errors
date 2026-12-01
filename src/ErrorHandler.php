@@ -71,7 +71,11 @@ final class ErrorHandler
         foreach ($levels as $psr => $wrapperClass) {
             $exceptions->level($wrapperClass, $psr);
         }
-        foreach ($cache->all() as $class => $data) {
+        // Handler::mapLogLevel() ia PRIMA potrivire instanceof → subclasele (mai adânci) se înregistrează înaintea
+        // părinților, altfel un părinte ar impune nivelul lui și subclaselor care își declară propriul nivel.
+        $classes = $cache->all();
+        uksort($classes, static fn (string $a, string $b): int => self::depth($b) <=> self::depth($a));
+        foreach ($classes as $class => $data) {
             $level = $data['log_as'] ?? self::derivedLevel($data);
             if (is_string($level) && isset($levels[$level]) && is_subclass_of($class, Throwable::class)) {
                 /** @var 'debug'|'info'|'notice'|'warning'|'error'|'critical'|'alert'|'emergency' $level  validat prin isset($levels[$level]) */
@@ -125,6 +129,11 @@ final class ErrorHandler
         // 8. Pipeline-ul pachetului. Contractul report(): true = Laravel loghează; false DOAR pentru #[DontReport].
         $exceptions->report(fn (Throwable $e): bool => app(ErrorManagerInterface::class)->report($e));
         $exceptions->render(fn (Throwable $e, Request $req) => app(ErrorManagerInterface::class)->render($e, $req));
+    }
+
+    private static function depth(string $class): int
+    {
+        return class_exists($class) ? count(class_parents($class)) : 0;
     }
 
     /** @param array<string, mixed> $data */

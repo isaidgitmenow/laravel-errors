@@ -55,13 +55,16 @@ final class AttributeScanner
      */
     public function scan(array $paths): array
     {
-        $out = [];
+        $out           = [];
+        $this->scanned = [];
+        $this->failures = [];
         foreach ($this->files($paths) as $file) {
             $class = $this->classFromFile($file->getRealPath());
 
             if ($class === null || ! class_exists($class) || ! is_subclass_of($class, \Throwable::class)) {
                 continue;
             }
+            $this->scanned[] = $class;
 
             // N-12/P-05: Un atribut invalid pe O clasă nu trebuie să dezactiveze scanarea pentru TOATE.
             // Îl înregistrăm pentru doctor și continuăm.
@@ -87,6 +90,15 @@ final class AttributeScanner
     public function failures(): array
     {
         return $this->failures;
+    }
+
+    /** @var list<class-string>  toate clasele Throwable găsite la ultima scanare, cu sau fără atribute */
+    private array $scanned = [];
+
+    /** @return list<class-string> */
+    public function scannedClasses(): array
+    {
+        return $this->scanned;
     }
 
     /**

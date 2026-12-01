@@ -14,8 +14,9 @@ use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 /**
- * Modes: page (Inertia::render), flash (back()->with()), redirect (alias for page), respond (3.0 via HandlerSlots).
- * 'props' throws InvalidConfigurationException at boot (F-07).
+ * Modes: page (Inertia::render), flash (back()->with()), redirect (alias for page),
+ * respond (deprecated alias for page — it was never implemented).
+ * Any other value (incl. the removed 'props') throws InvalidConfigurationException at boot (F-07).
  */
 final class InertiaRenderer implements ExceptionRendererInterface
 {
@@ -36,14 +37,11 @@ final class InertiaRenderer implements ExceptionRendererInterface
         $payload = ErrorPayload::page($e, $status, $message);
 
         return match ($mode) {
-            'page', 'redirect' => \Inertia\Inertia::render($component, $payload)
+            'page', 'redirect', 'respond' => \Inertia\Inertia::render($component, $payload)
                 ->toResponse($request)
                 ->setStatusCode($status),
 
             'flash' => $this->flash($request, $payload),
-
-            // N-10: 'respond' is accepted but not yet implemented (3.0) — return null to let Laravel handle it
-            'respond' => null,
 
             default => null,
         };

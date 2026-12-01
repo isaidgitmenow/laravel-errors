@@ -26,7 +26,7 @@ The `ErrorManager` is a singleton bound to the service container. It runs the en
 - **`render(Throwable $e, Request $request): ?Response`**
   1. Allows `pass_through` exceptions (like `ValidationException`) to fall back to Laravel (returns `null`).
   2. Iterates through the ordered list of Context Detectors to find the first match.
-  3. Intelligently yields to **Ignition** in local debug mode — but only for non-interactive contexts. Detectors that implement the `InteractiveContextDetector` marker interface (e.g., `LivewireDetector`, `InertiaDetector`) always keep control so partial renders are not broken.
+  3. Intelligently yields to **Ignition** in local debug mode — but only for non-interactive contexts that do not expect JSON. Detectors that implement the `InteractiveContextDetector` marker interface (`LivewireDetector`, `InertiaDetector`, `FilamentDetector`) always keep control so partial renders are not broken, and JSON requests always get the package's JSON response.
   4. Executes the matched Renderer to produce the HTTP response (or returns `null` to let Laravel handle it).
 - **`addContext(string $detector, string $renderer): static`**
   Allows third-party packages to dynamically prepend custom Detector/Renderer pairs to the pipeline.
@@ -52,13 +52,13 @@ The `ExceptionInspector` utilizes PHP Reflection via `AttributeCache` to recursi
 - **`shouldNotReport(Throwable $e): bool`**
   Returns `true` if the exception is decorated with `#[DontReport]`.
 - **`reportToChannels(Throwable $e): ?array`**
-  Returns the specific log channels defined by `#[ReportTo]`. Returns `null` if the attribute has an `environments` restriction and the current environment does not match, effectively suppressing reporting for this request.
+  Returns the specific log channels defined by `#[ReportTo]`. Returns `null` if the attribute has an `environments` restriction and the current environment does not match, so `LogReporter` skips its channel routing (Laravel's own log line is still written).
 - **`translatedMessage(Throwable $e): ?string`**
   Retrieves and translates the key defined by `#[TranslatedMessage]`, interpolating any declared parameters.
 - **`context(Throwable $e): array`**
-  Extracts public properties defined by `#[WithContext]` as an associative array.
+  Extracts the public properties listed in `#[WithContext([...])]` and the arrays returned by `#[WithContext]` methods, with `#[Sensitive]` and `sensitive:` masks applied.
 - **`sanitizedContext(Throwable $e): array`**
-  Extracts and sanitizes public properties via `Masker`.
+  `context()` additionally passed through `DataSanitizer`, which redacts every key matching the `errors.sanitize` list. This is the form that leaves the package (logs, Context, Sentry, audit).
 - **`audit(Throwable $e): ?array`**
   Returns the audit configuration (retention, category) defined by `#[Audit]`.
 - **`errorCode(Throwable $e): ?string`**
@@ -79,11 +79,13 @@ The `ExceptionInspector` utilizes PHP Reflection via `AttributeCache` to recursi
 - **`ErrorIdentity`**
   Generates and retrieves a unique, lexicographically sortable ULID for each exception instance. This `error_id` is automatically attached to logs and returned in API responses to allow exact tracing.
 - **`CriticalLog`**
-  A fallback safety logger that writes directly to `storage/logs/errors-critical.log` using native file operations. This guarantees that even if the entire Laravel logging subsystem crashes or is misconfigured, critical exceptions (or exceptions from the ErrorManager itself) are never silently swallowed.
+  The package's own failure log. When something inside the package fails (a reporter throws, a cache store is down, an invalid attribute is found at runtime), it writes a `critical` line to the default log channel, rate-limited to once per minute per failure, and never throws itself. Failures of the package are never silently swallowed.
 - **`HandlerSlots`**
-  An instance-based repository resolved via the container that holds custom rendering and reporting callbacks registered by the user. Replaces static callback closures to ensure testing isolation and container compatibility.
+  A container singleton holding the two callback slots you can register: `LaravelErrors::respond()` (adjust the final response) and `LaravelErrors::renderJsonWhen()` (decide whether a request gets JSON). Replaces static callback closures to ensure testing isolation and container compatibility.
 - **`Masker`**
-  Handles data sanitization. It recursively traverses context data and redacts sensitive keys using standard masks (e.g. `[REDACTED]`, `first_last`, `last4`, `email`, `hash`, `length`) before they are written to logs or injected into the Laravel Context.
+  Masks a single value with one of the `#[Sensitive]` masks (`full`, `first_last`, `last4`, `email`, `hash`, `length`).
+- **`DataSanitizer`**
+  Recursively walks context data and replaces the value of every key matching the `errors.sanitize` list (case-insensitive substring match) with `[REDACTED]`, before it is written to logs or injected into the Laravel Context.
 
 ---
 
@@ -98,9 +100,9 @@ The package uses a pipeline of **Context Detectors** configured in `config/error
 
 Here is how the default detectors work (in priority order):
 
-1. **`ApiDetector`**: Matches requests calling `$request->wantsJson()` or paths starting with `/api/*` (configurable via `api_prefixes`).
+1. **`ApiDetector`**: Matches requests where `$request->expectsJson()` is true, paths under one of the `api_prefixes` (default `api`), or whatever your `LaravelErrors::renderJsonWhen()` callbacks decide.
 2. **`LivewireDetector`**: Checks if the request contains the `X-Livewire` header.
-3. **`FilamentDetector`**: Safely checks if the request path matches the active Filament panel's path (`\Filament\Facades\Filament::getCurrentPanel() !== null`).
+3. **`FilamentDetector`**: Safely checks that a Filament panel is active (`\Filament\Facades\Filament::getCurrentPanel() !== null`) and that the request path is inside that panel's path.
 4. **`InertiaDetector`**: Checks if the request contains the `X-Inertia` header.
 5. **`WebDetector`**: The ultimate fallback. Always returns `true` and defers rendering back to standard Laravel Blade views.
 
@@ -168,7 +170,7 @@ class OrderProcessingService
     public function process(Order $order)
     {
         $inventoryAvailable = false; // Simulated logic
-        
+
         if (! $inventoryAvailable) {
             // Throw the custom exception and pass the necessary context data
             throw new OrderFailedException(
@@ -176,7 +178,7 @@ class OrderProcessingService
                 failedItemSku: 'SKU-999'
             );
         }
-        
+
         // ... continue processing
     }
 }
@@ -187,13 +189,13 @@ The moment you run `throw new OrderFailedException(...)`:
 
 1. **The Application Stops**: The standard execution stops and Laravel hands the exception over to the `ErrorHandler` in `bootstrap/app.php` (which is powered by this package).
 2. **Context Extraction**: The package reads `#[WithContext]`, takes `$orderId` and `$failedItemSku`, and dynamically injects them into Laravel's Global Context (and sanitizes them if needed).
-3. **The Reporters Run**: 
-   - The package reads `#[ReportTo('slack')]`.
-   - It fires `Log::channel('slack')->error("Order processing failed due to inventory mismatch.", ['orderId' => ..., 'failedItemSku' => ...])`.
+3. **The Reporters Run**:
+   - Laravel writes its normal log line, enriched with `error_id`, `error_code`, `original_message` and the sanitized `error_context`.
+   - With `LogReporter` enabled in `errors.reporters`, the package reads `#[ReportTo('slack')]` and fires `Log::channel('slack')->log('warning', "Order processing failed due to inventory mismatch.", [...])`. The level is `warning` because a 4xx `#[HttpCode]` maps to `warning`; use `#[LogAs]` to choose another one.
    - The developer gets a Slack notification immediately!
 4. **The Renderers Run**:
    - If the request came from an **API**, it returns a `422` JSON response with the translated message.
-   - If it came from **Livewire/Filament**, it triggers a native red Toast notification with the translated message.
+   - If it came from a **Livewire** action, the browser receives a `laravel-errors:error` event with the translated message; inside a **Filament** panel a native red notification is also shown.
    - If it came from a **Queue Job**, the job is marked as failed (and no HTTP response is rendered).
 
 All of this happens instantly, with zero boilerplate in your controllers!

@@ -20,6 +20,7 @@ use Isaidgitmenow\LaravelErrors\Exceptions\InvalidConfigurationException;
 use Isaidgitmenow\LaravelErrors\Support\AttributeCache;
 use Isaidgitmenow\LaravelErrors\Support\AttributedExceptionMapper;
 use Isaidgitmenow\LaravelErrors\Support\CallableResolver;
+use Isaidgitmenow\LaravelErrors\Support\CriticalLog;
 use Isaidgitmenow\LaravelErrors\Support\ErrorIdentity;
 use Isaidgitmenow\LaravelErrors\Support\HandlerSlots;
 use Spatie\LaravelPackageTools\Package;
@@ -32,7 +33,9 @@ class ErrorsServiceProvider extends PackageServiceProvider
         $package
             ->name('laravel-errors')
             ->hasConfigFile('errors')
-            ->hasViews()
+            // Namespace explicit: implicit spatie folosește shortName() = 'errors', care acoperă namespace-ul errors:: al Laravel
+            // și nu se potrivește cu 'laravel-errors::error' căutat de WebRenderer.
+            ->hasViews('laravel-errors')
             ->hasMigration('create_error_audit_log_table')
             ->hasMigration('add_retention_to_error_audit_log_table')
             ->hasCommands(
@@ -132,6 +135,27 @@ class ErrorsServiceProvider extends PackageServiceProvider
         }
         $events->listen([JobProcessed::class, JobExceptionOccurred::class], $flush);
 
+        // errors.metrics: callable-ul primește fiecare ExceptionReported. Rezolvat la fiecare eveniment (config proaspăt, F-21).
+        // try/catch AICI, nu doar în ErrorManager::dispatch(): Dispatcher-ul se oprește la primul listener care aruncă,
+        // deci un backend de metrici căzut ar opri și listener-ele aplicației înregistrate după noi.
+        $events->listen(Events\ExceptionReported::class, function (Events\ExceptionReported $event): void {
+            try {
+                $metrics = CallableResolver::resolve($this->app->make(Repository::class)->get('errors.metrics'), 'metrics');
+                if ($metrics !== null) {
+                    $metrics($event);
+                }
+            } catch (\Throwable $failure) {
+                CriticalLog::once('laravel-errors metrics callable failed', $failure, ['for' => $event->exception::class]);
+            }
+        });
+
+        // Upgrade: până la 3.0 view-ul se publica în resources/views/vendor/errors (namespace-ul implicit spatie).
+        // O personalizare existentă acolo trebuie să câștige în continuare, înaintea view-ului din pachet.
+        $legacyViews = $this->app->resourcePath('views/vendor/errors');
+        if (is_file($legacyViews . '/error.blade.php') && ! is_dir($this->app->resourcePath('views/vendor/laravel-errors'))) {
+            $this->callAfterResolving('view', static fn ($view) => $view->prependNamespace('laravel-errors', $legacyViews));
+        }
+
         if (class_exists(\Sentry\SentrySdk::class) && $this->app->bound(\Sentry\State\HubInterface::class)) {
             \Sentry\State\Scope::addGlobalEventProcessor($this->app->make(Integrations\Sentry\AttributesEventProcessor::class));
         }
@@ -158,7 +182,14 @@ class ErrorsServiceProvider extends PackageServiceProvider
 
         if (($c['inertia_mode'] ?? 'page') === 'props') {
             throw new InvalidConfigurationException(
-                "errors.inertia_mode 'props' was removed in 2.0: Inertia::share() does not survive a redirect, so the error was silently lost. Use 'page', 'flash' or 'respond'."
+                "errors.inertia_mode 'props' was removed in 2.0: Inertia::share() does not survive a redirect, so the error was silently lost. Use 'page' or 'flash'."
+            );
+        }
+        if (($c['inertia_mode'] ?? 'page') === 'respond') {
+            // Acceptat până la 3.0 fără să facă ceva. Nu oprim boot-ul la upgrade: se comportă ca 'page' + depreciere.
+            @trigger_error(
+                "errors.inertia_mode 'respond' is deprecated and behaves like 'page'. Set it to 'page' or 'flash'.",
+                E_USER_DEPRECATED,
             );
         }
         $enum('inertia_mode', $c['inertia_mode'] ?? 'page', ['page', 'flash', 'redirect', 'respond']);
