@@ -251,6 +251,16 @@ describe('AttributeValidator', function () {
         'audit + dont report'    => [['audit' => ['retention' => '1 year', 'category' => 'x'], 'dont_report' => true], 'warning', '#[Audit] + #[DontReport]'],
     ]);
 
+    it('warns that a pass-through class loses the attributes only the package reads', function () {
+        $issues = $this->validator->validate([
+            \Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\CodedValidationException::class => ['error_code' => ['code' => 'X', 'type' => null, 'title' => null], 'log_as' => 'info'],
+        ]);
+
+        expect($issues)->toHaveCount(1)
+            ->and($issues[0]['level'])->toBe('warning')
+            ->and($issues[0]['message'])->toContain('errors.pass_through')->toContain('#[ErrorCode] is ignored');
+    });
+
     it('finds nothing to report for valid metadata', function () {
         expect($this->validator->validate(['App\\Ok' => ['http_code' => 404, 'log_as' => 'info', 'report_to' => ['stack']]]))->toBe([]);
     });

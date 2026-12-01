@@ -391,6 +391,12 @@ This release fixes several behaviours that did not match the documentation. Most
 - **`#[Audit(retention: ...)]` is validated.** An interval Carbon cannot parse throws when the attribute is read (so `errors:cache` and `errors:doctor` fail) instead of disabling the audit at runtime.
 - **Queue workers keep the `error_id` of a failed job until it is reported.** The per-job state is now flushed on `JobProcessing` and `JobProcessed`, not on `JobExceptionOccurred`.
 - **The database audit sink cleans the message and request id**, so an invalid byte or a long `X-Request-Id` no longer loses the row on MySQL strict mode.
+- **`errors:doctor` warns about attributes on `pass_through` classes.** `pass_through` wins over `#[HttpCode]`, `#[ErrorCode]`, `#[TranslatedMessage]` and the reporting attributes, also with `map_http_code`.
+- **With `map_http_code`, a `map()` you registered for an attributed class is kept**, and the headers of `HttpExceptionInterface` exceptions (`Allow`, `X-RateLimit-*`...) reach responses built by the package renderers.
+- **`#[DontReport]` holds on every path.** With `dont_report`, it also covers attributed exceptions that `map_http_code` leaves unwrapped (`Responsable`), and on Laravel 11 it is no longer bypassed by a `throttle()` registered before `ErrorHandler::handle()`.
+- **Synchronous jobs keep the request's `error_id`.** Only real queue jobs flush the per-job state.
+- **Filament: no stale notification after a full-page error.** The default notification is sent only for AJAX/Livewire requests.
+- **Laravel's log line shows the thrown exception's message** as `original_message` when it wraps an attributed cause without being a framework wrapper.
 - **Masks are UTF-8 safe.** `#[Sensitive]` masks count characters, invalid UTF-8 in the context is repaired, and the database audit sink never loses a row to a JSON encoding error.
 
 ---

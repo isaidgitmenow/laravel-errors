@@ -6,7 +6,7 @@ The package uses a Strategy Pipeline to automatically identify the request type 
 
 ### 🛡️ Filament Panels
 - **`FilamentDetector`**: Matches requests inside the path of the active Filament panel (`\Filament\Facades\Filament::getCurrentPanel()`).
-- **`FilamentRenderer`**: Sends a native Filament `Notification` (title = the public message, `danger()`), or calls your `filament_handler` instead. For AJAX/Livewire requests it returns the JSON error payload; for full-page requests it returns `null` so Laravel renders the page.
+- **`FilamentRenderer`**: For AJAX/Livewire requests it sends a native Filament `Notification` (title = the public message, `danger()`) and returns the JSON error payload. For full-page requests it returns `null` so Laravel renders the error page, without a notification (it would show up on the next page). A `filament_handler` replaces the notification and is called for both kinds of request.
 
 > [!NOTE]
 > Filament pages are Livewire components, and `LivewireDetector` comes before `FilamentDetector` in the default `contexts` order. Exceptions thrown inside Livewire **actions** are handled by the Livewire hook (see below), which also shows the Filament notification when a panel is active.
@@ -301,7 +301,7 @@ The user simply sees a red notification in the corner of their screen!
 
 ### Customizing the Filament Renderer
 
-To replace the default notification sent by the `FilamentRenderer`, set `filament_handler` to an invokable class (or a Closure, if you do not cache your config). It receives the exception and the request, and the default notification is then skipped:
+To replace the default notification sent by the `FilamentRenderer`, set `filament_handler` to an invokable class (or a Closure, if you do not cache your config). It receives the exception and the request, for full-page requests too (check `$request->hasHeader('X-Livewire')` if it flashes something), and the default notification is then skipped:
 
 ```php
 // config/errors.php

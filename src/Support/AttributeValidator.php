@@ -87,8 +87,47 @@ final class AttributeValidator
             if (isset($data['audit']) && isset($data['dont_report'])) {
                 $issues[] = ['level' => 'warning', 'class' => $class, 'message' => "#[Audit] + #[DontReport]: audit will still run, but most reporters won't. Is this intentional?"];
             }
+
+            // errors.pass_through: Laravel tratează clasa singur, renderele și reporterii pachetului o ocolesc.
+            if (($ignored = self::ignoredOnPassThrough($class, $data)) !== []) {
+                $issues[] = ['level' => 'warning', 'class' => $class, 'message' => 'is in errors.pass_through, so Laravel handles it and '
+                    . implode(', ', $ignored) . ' ' . (count($ignored) === 1 ? 'is' : 'are') . ' ignored. Remove it from pass_through to apply them.'];
+            }
         }
 
         return $issues;
+    }
+
+    /**
+     * Atributele citite doar de renderele / reporterii pachetului, pe care o clasă din errors.pass_through le pierde.
+     * #[LogAs] și #[DontReport] rămân aplicate nativ (level(), dontReportWhen()).
+     *
+     * @param  array<string, mixed> $data
+     * @return list<string>
+     */
+    private static function ignoredOnPassThrough(string $class, array $data): array
+    {
+        $passThrough = false;
+        foreach ((array) config('errors.pass_through', []) as $parent) {
+            if (is_string($parent) && is_a($class, $parent, true)) {
+                $passThrough = true;
+                break;
+            }
+        }
+        if (! $passThrough) {
+            return [];
+        }
+
+        $names = [
+            'http_code'          => '#[HttpCode]',
+            'translated_message' => '#[TranslatedMessage]',
+            'error_code'         => '#[ErrorCode]',
+            'retry_after'        => '#[RetryAfter]',
+            'report_to'          => '#[ReportTo]',
+            'rate_limit'         => '#[RateLimit]',
+            'audit'              => '#[Audit]',
+        ];
+
+        return array_values(array_intersect_key($names, $data));
     }
 }

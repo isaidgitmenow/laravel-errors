@@ -23,6 +23,7 @@ use Isaidgitmenow\LaravelErrors\Support\CriticalLog;
 use Isaidgitmenow\LaravelErrors\Support\ErrorIdentity;
 use Isaidgitmenow\LaravelErrors\Support\HandlerSlots;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
 final class ErrorManager implements ErrorManagerInterface
@@ -145,6 +146,16 @@ final class ErrorManager implements ErrorManagerInterface
             $response = $renderer->render($e, $request);
 
             if ($response !== null) {
+                // Headerele excepției (Allow, X-RateLimit-*, Retry-After din wrapper): Laravel le aplică doar în
+                // renderHttpException(), care nu mai rulează când un renderer al pachetului a construit răspunsul.
+                // Cele setate deja de renderer câștigă.
+                if ($e instanceof HttpExceptionInterface) {
+                    foreach ($e->getHeaders() as $name => $value) {
+                        if (! $response->headers->has((string) $name)) {
+                            $response->headers->set((string) $name, $value);
+                        }
+                    }
+                }
                 $response->headers->set(HandlerSlots::RENDERED_HEADER, '1');   // HandlerSlots îl consumă și îl elimină
                 $this->dispatch(new ExceptionRendered(
                     exception: ExceptionInspector::origin($e),

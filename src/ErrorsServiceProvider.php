@@ -9,6 +9,7 @@ use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
+use Illuminate\Queue\Jobs\SyncJob;
 use Isaidgitmenow\LaravelErrors\Console\Commands\CacheErrorsCommand;
 use Isaidgitmenow\LaravelErrors\Console\Commands\ClearErrorsCacheCommand;
 use Isaidgitmenow\LaravelErrors\Console\Commands\DoctorCommand;
@@ -136,7 +137,13 @@ class ErrorsServiceProvider extends PackageServiceProvider
         // NU pe JobExceptionOccurred / JobFailed: Worker le declanșează ÎNAINTE de $exceptions->report($e), iar golirea
         // ar schimba error_id-ul și wrapper-ul memoizat (dontReportDuplicates n-ar mai recunoaște excepția).
         // JobProcessing golește starea jobului anterior, oricum s-ar fi terminat; JobProcessed — după succes.
-        $events->listen([JobProcessing::class, JobProcessed::class], $flush);
+        // NU pentru joburile sincrone (dispatch_sync, conexiunea sync): rulează în request, eventual între report și
+        // render, iar golirea ar da răspunsului alt error_id decât cel din log.
+        $events->listen([JobProcessing::class, JobProcessed::class], static function (JobProcessing|JobProcessed $event) use ($flush): void {
+            if (! $event->job instanceof SyncJob) {
+                $flush();
+            }
+        });
 
         // errors.metrics: callable-ul primește fiecare ExceptionReported. Rezolvat la fiecare eveniment (config proaspăt, F-21).
         // try/catch AICI, nu doar în ErrorManager::dispatch(): Dispatcher-ul se oprește la primul listener care aruncă,

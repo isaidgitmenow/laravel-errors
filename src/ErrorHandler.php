@@ -40,29 +40,32 @@ final class ErrorHandler
         // 1. map() PER CLASĂ pentru orice clasă cu http_code | translated_message | error_code.
         //    Nu o închidere pe Throwable: s-ar înregistra cu cheia Throwable și, fiind prima potrivire,
         //    ar bloca toate map()-urile aplicației.
+        //    Sărite: clasele din errors.pass_through (Laravel le tratează singur; wrap() nu le-ar împacheta oricum) și
+        //    clasele pe care aplicația le-a mapat deja — Handler::map() ține o singură mapare per clasă și ar suprascrie-o.
         if ($flags['map_http_code'] ?? false) {
-            $mapper = app(AttributedExceptionMapper::class);
+            $mapper      = app(AttributedExceptionMapper::class);
             $mapper->useHandler($exceptions->handler);
+            $appMapped   = self::handlerProperty($exceptions, 'exceptionMap');
+            $passThrough = (array) ($config['pass_through'] ?? []);
             foreach ($cache->classesWith('http_code', 'translated_message', 'error_code') as $class) {
+                if (array_key_exists($class, $appMapped) || self::isA($class, $passThrough)) {
+                    continue;
+                }
                 $exceptions->map($class, fn (Throwable $e) => $mapper->wrap($e));
             }
         }
 
-        // 2. #[DontReport]. Mapate → SuppressedAttributedHttpException implements ShouldntReport (nativ).
-        //    Nemapate → dontReportWhen() pe lista claselor, verificat PER INSTANȚĂ: o subclasă cu #[Audit] a unui
+        // 2. #[DontReport]. Împachetate → SuppressedAttributedHttpException implements ShouldntReport (nativ).
+        //    Restul → dontReportWhen() pe lista claselor, verificat PER INSTANȚĂ: o subclasă cu #[Audit] a unui
         //    părinte #[DontReport] trebuie să ajungă în pipeline-ul nostru (dontReport([...]) ar suprima-o prin instanceof).
+        //    Clasele mapate rămân în listă: wrapper-ul nu e instanceof clasa originală, deci callback-ul nu-l atinge,
+        //    dar prinde excepțiile pe care wrap() le lasă neîmpachetate (Responsable, pass-through, mapare eșuată).
         if ($flags['dont_report'] ?? false) {
-            $mapped = ($flags['map_http_code'] ?? false)
-                ? array_flip($cache->classesWith('http_code', 'translated_message', 'error_code'))
-                : [];
-
             $plain = [];
             foreach ($cache->classesWith('dont_report') as $class) {
-                $data = $cache->for($class);
-                if (isset($data['audit']) || isset($mapped[$class])) {
-                    continue;
+                if (! isset($cache->for($class)['audit'])) {
+                    $plain[] = $class;
                 }
-                $plain[] = $class;
             }
             if ($plain !== [] && method_exists($exceptions, 'dontReportWhen')) {
                 $exceptions->dontReportWhen(static function (Throwable $e) use ($plain): bool {
@@ -78,7 +81,9 @@ final class ErrorHandler
                 // Laravel 11 nu are dontReportWhen(). dontReport([...]) ar suprima prin instanceof și o subclasă #[Audit].
                 // Singurul hook per instanță din shouldntReport() pe Laravel 11 e throttle(): un Lottery al cărui
                 // rezultat e mereu `false` înseamnă „nu raporta" (shouldntReport() întoarce ! $lottery($e)).
-                // Înregistrat înaintea throttle-ului nativ (pasul 5): pentru restul excepțiilor întoarce null.
+                // Handler::throttle() folosește PRIMUL rezultat non-null, deci callback-ul e mutat la începutul listei:
+                // un throttle() al aplicației înregistrat înainte (ex. Limit::perMinute(300)) l-ar ocoli.
+                // Pentru restul excepțiilor întoarce null.
                 $exceptions->throttle(static function (Throwable $e) use ($plain): ?Lottery {
                     foreach ($plain as $class) {
                         if ($e instanceof $class) {
@@ -90,6 +95,10 @@ final class ErrorHandler
 
                     return null;
                 });
+                (function (): void {
+                    /** @var \Illuminate\Foundation\Exceptions\Handler $this */
+                    array_unshift($this->throttleCallbacks, array_pop($this->throttleCallbacks));
+                })->call($exceptions->handler);
             }
         }
 
@@ -119,7 +128,7 @@ final class ErrorHandler
                 return [
                     'error_id'         => ErrorIdentity::for($e),
                     'error_code'       => ExceptionInspector::errorCode($e),
-                    'original_message' => ExceptionInspector::origin($e)->getMessage(),   // wrapper-ul are mesajul public
+                    'original_message' => self::originalMessage($e),   // wrapper-ul are mesajul public
                     'error_context'    => ExceptionInspector::sanitizedContext($e),
                 ];
             } catch (Throwable $failure) {
@@ -179,6 +188,39 @@ final class ErrorHandler
             OriginalHandlerHooks::registerReport($exceptions, $reportAnchor, before: false);
             OriginalHandlerHooks::registerRender($exceptions, $renderAnchor, before: false);
         }
+    }
+
+    /**
+     * Mesajul excepției descrise de atribute. Un lanț netransparent (`new LogicException('x', previous:
+     * $attributedCause)`) e o eroare nouă (governing() gol): mesajul ei, nu al cauzei atribuite.
+     */
+    private static function originalMessage(Throwable $e): string
+    {
+        $origin = ExceptionInspector::origin($e);
+
+        if (ExceptionInspector::hasOwnAttributes($origin) && ExceptionInspector::governing($e) === []) {
+            return ($e instanceof AttributedHttpException ? $e->original() : $e)->getMessage();
+        }
+
+        return $origin->getMessage();
+    }
+
+    /** @return array<array-key, mixed> */
+    private static function handlerProperty(Exceptions $exceptions, string $property): array
+    {
+        return (array) (fn () => property_exists($this, $property) ? $this->{$property} : [])->call($exceptions->handler);
+    }
+
+    /** @param array<array-key, mixed> $parents */
+    private static function isA(string $class, array $parents): bool
+    {
+        foreach ($parents as $parent) {
+            if (is_string($parent) && is_a($class, $parent, true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function depth(string $class): int

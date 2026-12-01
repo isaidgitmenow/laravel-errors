@@ -428,3 +428,42 @@ describe('#[Audit] retention', function () {
         expect((new Isaidgitmenow\LaravelErrors\Attributes\Audit(retention: $retention))->retention)->toBe($retention);
     })->with(['7 years', '90 days', '30d', 'P7Y']);
 });
+
+// ---------------------------------------------------------------- fourth review regressions
+
+final class CrMethodBlocked extends Exception implements Symfony\Component\HttpKernel\Exception\HttpExceptionInterface
+{
+    public function getStatusCode(): int
+    {
+        return 405;
+    }
+
+    /** @return array<string, string> */
+    public function getHeaders(): array
+    {
+        return ['Allow' => 'GET'];
+    }
+}
+
+describe('exception headers on responses built by the package', function () {
+    it('keeps the headers of an HttpExceptionInterface exception', function () {
+        $request  = Request::create('/api/orders', 'POST', server: ['HTTP_ACCEPT' => 'application/json']);
+        $response = app(ErrorManagerInterface::class)->render(new CrMethodBlocked('blocked'), $request);
+
+        expect($response?->getStatusCode())->toBe(405)
+            ->and($response?->headers->get('Allow'))->toBe('GET');
+    });
+});
+
+describe('synchronous jobs', function () {
+    it('keep the error id of the request they run in', function () {
+        $e   = new RuntimeException('request failed');
+        $id  = Isaidgitmenow\LaravelErrors\Support\ErrorIdentity::for($e);
+        $job = new Illuminate\Queue\Jobs\SyncJob(app(), '{}', 'sync', 'default');
+
+        event(new Illuminate\Queue\Events\JobProcessing('sync', $job));
+        event(new Illuminate\Queue\Events\JobProcessed('sync', $job));
+
+        expect(Isaidgitmenow\LaravelErrors\Support\ErrorIdentity::for($e))->toBe($id);
+    });
+});

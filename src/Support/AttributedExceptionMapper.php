@@ -47,7 +47,9 @@ final class AttributedExceptionMapper
         try {
             // errors.pass_through (ValidationException, AuthenticationException, HttpException...): Laravel are propriul
             // răspuns pentru ele (câmpuri de validare, redirect la login, status + headere). Un wrapper l-ar ascunde și,
-            // fără #[HttpCode], ar deveni 500. Atributele lor (#[ErrorCode]...) rămân citite de renderere/reporteri.
+            // fără #[HttpCode], ar deveni 500. Pass-through are prioritate față de atribute: renderele și reporterii pachetului
+            // le ocolesc, deci #[HttpCode] / #[ErrorCode] / #[TranslatedMessage] de pe ele sunt ignorate (errors:doctor avertizează).
+            // ErrorHandler nici nu înregistrează map() pentru clasele din config; aici rămân cele adăugate la runtime.
             if (app(ErrorManagerInterface::class)->isPassThrough($e)) {
                 return $e;
             }

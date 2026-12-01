@@ -337,7 +337,7 @@ php artisan errors:doctor
 
 It scans `scan_paths` and validates every attributed exception class:
 - **Errors:** attributes that cannot be instantiated (e.g. `#[HttpCode(200)]`, a malformed `#[ErrorCode]`, an unknown `#[Sensitive]` mask), an invalid `#[LogAs]` level, and the same `#[ErrorCode]` declared on two classes.
-- **Warnings:** a `#[ReportTo]` channel missing from `config/logging.php`, a `#[TranslatedMessage]` key missing for the current locale, `#[Sensitive]` on a non-public property, `#[RateLimit(by: 'code')]` without `#[ErrorCode]`, and `#[Audit]` combined with `#[DontReport]`.
+- **Warnings:** a `#[ReportTo]` channel missing from `config/logging.php`, a `#[TranslatedMessage]` key missing for the current locale, `#[Sensitive]` on a non-public property, `#[RateLimit(by: 'code')]` without `#[ErrorCode]`, `#[Audit]` combined with `#[DontReport]`, and a class in `errors.pass_through` carrying attributes the package then ignores (`#[HttpCode]`, `#[ErrorCode]`, `#[TranslatedMessage]`, `#[RetryAfter]`, `#[ReportTo]`, `#[RateLimit]`, `#[Audit]`).
 
 Configuration errors in `config/errors.php` (unknown `inertia_mode`, missing detector or reporter classes...) are not checked here: they already throw at application boot. Classes whose attributes throw when instantiated (for example `#[HttpCode(200)]`) are reported as `Invalid attribute` errors. Any error makes the command exit with a failure code, so you can run it in CI; warnings alone do not.
 

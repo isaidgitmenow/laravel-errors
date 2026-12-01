@@ -30,6 +30,7 @@ use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\ProtectedReportExcepti
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\QuietMappedException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\QuietParentException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\QuietPlainException;
+use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\QuietResponsableException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\ResponsableException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\ThrottledException;
 
@@ -496,5 +497,49 @@ describe('map_http_code and framework exceptions', function () {
         $handler->report(new MappedConflictException('conflict'));
 
         \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')->once();
+    });
+});
+
+// ------------------------------------------------------------------------------------------------ fourth review regressions
+
+describe('#[DontReport] whatever path the exception takes', function () {
+    it('suppresses an attributed exception that wrap() leaves unwrapped (Responsable)', function () {
+        $handler = wireHandler(['map_http_code' => true, 'dont_report' => true]);
+        $e       = new QuietResponsableException('x');
+
+        expect(handlerCall($handler, 'mapException', $e))->toBe($e)
+            ->and($handler->shouldReport($e))->toBeFalse();
+    });
+
+    it('on Laravel 11, is not bypassed by a throttle() the app registered first', function () {
+        if (method_exists(app(ExceptionHandler::class), 'dontReportWhen')) {
+            $this->markTestSkipped('Laravel 12+ suppresses through dontReportWhen().');
+        }
+
+        $handler = wireHandler(['dont_report' => true], before: function (ExceptionHandler $h) {
+            $h->throttleUsing(fn (Throwable $e) => \Illuminate\Cache\RateLimiting\Limit::perMinute(300));
+        });
+
+        expect($handler->shouldReport(new QuietParentException('x')))->toBeFalse()
+            ->and($handler->shouldReport(new AuditedQuietChildException('x')))->toBeTrue();
+    });
+});
+
+describe('map_http_code and the app\'s own registrations', function () {
+    it('keeps a map() the app registered for an attributed class', function () {
+        $handler = wireHandler(['map_http_code' => true], before: function (ExceptionHandler $h) {
+            $h->map(MappedPaymentException::class, fn (MappedPaymentException $e) => new LogicException('app mapping'));
+        });
+
+        expect(handlerCall($handler, 'mapException', new MappedPaymentException('x'))->getMessage())->toBe('app mapping');
+    });
+
+    it('logs the thrown message, not the attributed cause\'s, for a non-transparent chain', function () {
+        $handler = wireHandler(['map_http_code' => true]);
+        $e       = new LogicException('state corrupted', 0, new CodedException());
+
+        $context = handlerCall($handler, 'exceptionContext', handlerCall($handler, 'mapException', $e));
+
+        expect($context['original_message'])->toBe('state corrupted');
     });
 });

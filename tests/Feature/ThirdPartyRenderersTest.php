@@ -15,14 +15,21 @@ describe('FilamentRenderer', function () {
         \Filament\Notifications\Notification::flush();
     });
 
-    it('uses native Filament notification by default', function () {
+    it('uses native Filament notification by default on Livewire requests', function () {
         $renderer = new FilamentRenderer();
-        $request = Request::create('/admin', 'GET');
-        $response = $renderer->render(new \RuntimeException('System failure'), $request);
+        $request = Request::create('/admin', 'POST', [], [], [], ['HTTP_X_LIVEWIRE' => 'true']);
+        $renderer->render(new \RuntimeException('System failure'), $request);
 
         // Uses masked message since it's a generic exception
         expect(\Filament\Notifications\Notification::$lastNotification['title'])->toContain('Internal Server Error (ref: ');
-        expect($response)->toBeNull();
+    });
+
+    it('sends no notification on a full-page request, where the error page renders instead', function () {
+        $renderer = new FilamentRenderer();
+        $response = $renderer->render(new \RuntimeException('System failure'), Request::create('/admin', 'GET'));
+
+        expect($response)->toBeNull()
+            ->and(\Filament\Notifications\Notification::$lastNotification)->toBeEmpty();
     });
 
     it('returns JSON for Livewire requests in Filament', function () {

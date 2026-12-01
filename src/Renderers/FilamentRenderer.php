@@ -26,10 +26,13 @@ final class FilamentRenderer implements ExceptionRendererInterface
         $status  = ExceptionInspector::httpCode($e);
         $message = MessageResolver::public($e, $status, $this->config);
 
+        $interactive = $request->hasHeader('X-Livewire') || $request->ajax() || $request->wantsJson();
+
         if (($handler = CallableResolver::resolve($this->config['filament_handler'] ?? null, 'filament_handler')) !== null) {
             $handler($e, $request);
-        } else {
-            // Default: Filament notification
+        } elseif ($interactive) {
+            // Default: Filament notification. Only when the page stays on screen: on a full-page request the error page
+            // renders instead, and the flashed notification would pop up on the user's NEXT page.
             try {
                 if (class_exists(\Filament\Notifications\Notification::class)) {
                     \Filament\Notifications\Notification::make()
@@ -43,7 +46,7 @@ final class FilamentRenderer implements ExceptionRendererInterface
         }
 
         // F-16: JSON only for AJAX/Livewire requests, otherwise let HTML page render
-        if (! $request->hasHeader('X-Livewire') && ! $request->ajax() && ! $request->wantsJson()) {
+        if (! $interactive) {
             return null;
         }
 
