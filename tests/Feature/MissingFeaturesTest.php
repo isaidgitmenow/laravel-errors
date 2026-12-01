@@ -31,6 +31,16 @@ class SensitiveContextException extends RuntimeException
 #[RateLimit(max: 2, intervalInMinutes: 1)]
 class RateLimitedManagerException extends RuntimeException {}
 
+/** Counts report() calls — LogReporter only handles #[ReportTo] exceptions, so it can't count everything. */
+class CountingManagerReporter implements \Isaidgitmenow\LaravelErrors\Contracts\ErrorReporterInterface
+{
+    public static int $count = 0;
+
+    public function shouldReport(Throwable $e): bool { return true; }
+
+    public function report(Throwable $e): bool { self::$count++; return true; }
+}
+
 beforeEach(function () {
     ExceptionInspector::flushCache();
     Cache::flush();
@@ -109,11 +119,11 @@ describe('Fix #2: LaravelErrors Facade', function () {
 describe('Fix #3: Automatic RateLimitedReporter Wrapping', function () {
 
     it('applies rate limiting automatically when exception has #[RateLimit]', function () {
-        Log::spy();
+        CountingManagerReporter::$count = 0;
 
         $manager = new ErrorManager(config: [
             'pass_through' => [],
-            'reporters'    => [\Isaidgitmenow\LaravelErrors\Reporters\LogReporter::class],
+            'reporters'    => [CountingManagerReporter::class],
             'sanitize'     => [],
         ]);
 
@@ -125,15 +135,15 @@ describe('Fix #3: Automatic RateLimitedReporter Wrapping', function () {
         // Third should be suppressed by RateLimitedReporter
         $manager->report($e);
 
-        Log::shouldHaveReceived('log')->times(2);
+        expect(CountingManagerReporter::$count)->toBe(2);
     });
 
     it('does not wrap reporters when no #[RateLimit] attribute is set', function () {
-        Log::spy();
+        CountingManagerReporter::$count = 0;
 
         $manager = new ErrorManager(config: [
             'pass_through' => [],
-            'reporters'    => [\Isaidgitmenow\LaravelErrors\Reporters\LogReporter::class],
+            'reporters'    => [CountingManagerReporter::class],
             'sanitize'     => [],
         ]);
 
@@ -146,7 +156,7 @@ describe('Fix #3: Automatic RateLimitedReporter Wrapping', function () {
         $manager->report($e);
         $manager->report($e);
 
-        Log::shouldHaveReceived('log')->times(5);
+        expect(CountingManagerReporter::$count)->toBe(5);
     });
 
 });

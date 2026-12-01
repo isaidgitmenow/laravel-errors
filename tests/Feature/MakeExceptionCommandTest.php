@@ -145,7 +145,7 @@ describe('make:error', function () {
         expect($contents)->toContain('#[HttpCode(503)]');
         expect($contents)->toContain("#[ReportTo('slack')]");
         expect($contents)->toContain('#[RateLimit(max: 5, intervalInMinutes: 1)]');
-        expect($contents)->toContain('#[WithContext]');
+        expect($contents)->toContain("#[WithContext(['entityId'])]");
         expect($contents)->toContain('use Throwable;');
         expect($contents)->toContain('?Throwable $previous = null');
         expect($contents)->toContain('parent::__construct($message, previous: $previous);');

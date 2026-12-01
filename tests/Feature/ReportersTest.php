@@ -12,6 +12,9 @@ use Illuminate\Support\Facades\Log;
 #[RateLimit(max: 3, intervalInMinutes: 1)]
 class RateLimitedTestException extends RuntimeException {}
 
+#[\Isaidgitmenow\LaravelErrors\Attributes\ReportTo('stack')]
+class RoutedLogTestException extends RuntimeException {}
+
 describe('RateLimitedReporter', function () {
 
     beforeEach(function () {
@@ -102,8 +105,9 @@ describe('LogReporter', function () {
         Log::shouldHaveReceived('log')->once()->with('error', 'Test log message', \Mockery::type('array'));
     });
 
-    it('always shouldReport', function () {
-        expect((new LogReporter())->shouldReport(new RuntimeException()))->toBeTrue();
+    it('only reports exceptions routed with #[ReportTo] (Laravel already logs the rest)', function () {
+        expect((new LogReporter())->shouldReport(new RuntimeException()))->toBeFalse()
+            ->and((new LogReporter())->shouldReport(new RoutedLogTestException()))->toBeTrue();
     });
 
 });
