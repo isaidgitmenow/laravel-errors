@@ -26,8 +26,8 @@ final class ExceptionInspector
     private static ?WeakMap $originCache  = null;
     /** @var WeakMap<Throwable, array<array-key, mixed>>|null */
     private static ?WeakMap $contextCache = null;
-    /** @var WeakMap<Throwable, bool>|null  originul e atins doar prin noduri transparente? */
-    private static ?WeakMap $governsCache = null;
+    /** @var WeakMap<Throwable, Throwable>|null */
+    private static ?WeakMap $subjectCache = null;
 
     // ---------------------------------------------------------------- origin & attributes
 
@@ -59,40 +59,50 @@ final class ExceptionInspector
     }
 
     /**
+     * Excepția care DESCRIE eroarea aruncată (mesaj, clasă, evenimente): primul nod netransparent de sus în jos
+     * dintre excepția aruncată și origin(), sau origin() dacă până la el există doar noduri transparente
+     * (wrapper-ul pachetului, errors.pass_through_chain_wrappers). `new RuntimeException('Checkout failed',
+     * previous: $pdo)` → RuntimeException, nu PDOException; `ViewException(previous: $cardDeclined)` → CardDeclined.
+     */
+    public static function subject(Throwable $e): Throwable
+    {
+        self::$subjectCache ??= new WeakMap();
+
+        if (isset(self::$subjectCache[$e])) {
+            return self::$subjectCache[$e];
+        }
+
+        $origin  = self::origin($e);
+        $current = $e instanceof AttributedHttpException ? $e->original() : $e;
+
+        while ($current !== null && $current !== $origin) {
+            if (! self::isTransparent($current)) {
+                return self::$subjectCache[$e] = $current;
+            }
+            $current = $current->getPrevious();
+        }
+
+        return self::$subjectCache[$e] = $origin;
+    }
+
+    /**
      * Atributele care decid TRATAREA excepției aruncate (status, mesaj, cod, nivel, #[DontReport], #[Audit],
      * #[RateLimit], #[ReportTo], #[RetryAfter]). Sunt cele ale lui origin() doar dacă între excepția aruncată
-     * și origin() există numai noduri transparente: wrapper-ul pachetului și errors.pass_through_chain_wrappers
-     * (implicit ViewException). Un `new LogicException('...', previous: $cardDeclined)` este o eroare NOUĂ:
-     * nu moștenește #[DontReport] sau #[HttpCode] de la cauză. Contextul (#[WithContext]) se ia în continuare din origin().
+     * și origin() există numai noduri transparente (adică subject() === origin()). Un
+     * `new LogicException('...', previous: $cardDeclined)` este o eroare NOUĂ: nu moștenește #[DontReport] sau
+     * #[HttpCode] de la cauză. Contextul (#[WithContext]) se ia în continuare din origin().
      *
      * @return array<string, mixed>
      */
     public static function governing(Throwable $e): array
     {
-        self::$governsCache ??= new WeakMap();
-
         $origin = self::origin($e);
 
-        if (! isset(self::$governsCache[$e])) {
-            $current = $e instanceof AttributedHttpException ? $e->original() : $e;
-            $governs = true;
-
-            while ($current !== null && $current !== $origin) {
-                if (! self::isTransparent($current)) {
-                    $governs = false;
-                    break;
-                }
-                $current = $current->getPrevious();
-            }
-
-            self::$governsCache[$e] = $governs;
-        }
-
-        return self::$governsCache[$e] ? self::attributes($origin) : [];
+        return self::subject($e) === $origin ? self::attributes($origin) : [];
     }
 
     /** Wrapper-e de framework care doar transportă excepția reală (ex. ViewException din Blade). */
-    private static function isTransparent(Throwable $e): bool
+    public static function isTransparent(Throwable $e): bool
     {
         if ($e instanceof AttributedHttpException) {
             return true;
@@ -330,7 +340,7 @@ final class ExceptionInspector
     {
         self::$originCache  = new WeakMap();
         self::$contextCache = new WeakMap();
-        self::$governsCache = new WeakMap();
+        self::$subjectCache = new WeakMap();
         if (app()->bound(AttributeCache::class)) {
             app(AttributeCache::class)->flushRuntime();
         }

@@ -36,7 +36,7 @@ final class DataSanitizer
 
         $out = [];
         foreach ($data as $k => $v) {
-            if (--$budget <= 0) {
+            if ($budget-- <= 0) {   // MAX_NODES noduri păstrate, al (MAX_NODES + 1)-lea e marcat
                 $out['__truncated'] = '[max-nodes-' . self::MAX_NODES . ']';
                 break;
             }

@@ -18,6 +18,7 @@ use Isaidgitmenow\LaravelErrors\Contracts\InteractiveContextDetector;
 use Isaidgitmenow\LaravelErrors\Contracts\ReportsIgnoredExceptions;
 use Isaidgitmenow\LaravelErrors\Events\ExceptionRendered;
 use Isaidgitmenow\LaravelErrors\Events\ExceptionReported;
+use Isaidgitmenow\LaravelErrors\Exceptions\AttributedHttpException;
 use Isaidgitmenow\LaravelErrors\Reporters\RateLimitedReporter;
 use Isaidgitmenow\LaravelErrors\Support\CriticalLog;
 use Isaidgitmenow\LaravelErrors\Support\ErrorIdentity;
@@ -101,7 +102,7 @@ final class ErrorManager implements ErrorManagerInterface
             }
 
             $this->dispatch(new ExceptionReported(
-                exception:        ExceptionInspector::origin($e),
+                exception:        ExceptionInspector::subject($e),
                 errorId:          ErrorIdentity::for($e),
                 errorCode:        ExceptionInspector::errorCode($e),
                 httpStatus:       ExceptionInspector::httpCode($e),
@@ -158,7 +159,7 @@ final class ErrorManager implements ErrorManagerInterface
                 }
                 $response->headers->set(HandlerSlots::RENDERED_HEADER, '1');   // HandlerSlots îl consumă și îl elimină
                 $this->dispatch(new ExceptionRendered(
-                    exception: ExceptionInspector::origin($e),
+                    exception: ExceptionInspector::subject($e),
                     errorId:   ErrorIdentity::for($e),
                     response:  $response,
                     renderer:  $rendererClass,
@@ -180,37 +181,36 @@ final class ErrorManager implements ErrorManagerInterface
     {
         $classes = array_merge((array) $this->cfg('pass_through', []), array_keys($this->dynamicPassThrough));
 
-        // 1. Excepția efectiv aruncată are prioritate. Wrapper-ul nostru NU e Symfony\HttpException, deci nu e prins aici.
-        foreach ($classes as $class) {
-            if ($e instanceof $class) {
-                return true;
+        // Coborâm în lanț DOAR prin noduri transparente (wrapper-ul pachetului, pass_through_chain_wrappers —
+        // aceeași regulă ca governing()). Pe fiecare nod atins, pass_through are prioritate asupra atributelor
+        // (ca la excepția aruncată direct); un nod cu atribute proprii sau netransparent oprește căutarea:
+        // `new LogicException('x', previous: $modelNotFound)` într-un view e o eroare nouă, nu un 404.
+        $current = $e;
+        while ($current !== null) {
+            foreach ($classes as $class) {
+                if (is_string($class) && $current instanceof $class) {
+                    return true;
+                }
             }
-        }
 
-        // 2. Dacă vreun nod din lanț poartă atributele noastre (origin() îl alege), dezvoltatorul a exprimat
-        //    o intenție — nu o suprascriem cu cauza adâncă.
-        if (ExceptionInspector::hasOwnAttributes(ExceptionInspector::origin($e))) {
-            return false;
-        }
-
-        // 3. Doar wrapper-ele CUNOSCUTE de framework (ViewException) își transmit decizia din cauza reală.
-        $isWrapper = false;
-        foreach ((array) $this->cfg('pass_through_chain_wrappers', [\Illuminate\View\ViewException::class]) as $w) {
-            if ($e instanceof $w) {
-                $isWrapper = true;
-                break;
+            if (ExceptionInspector::hasOwnAttributes($current) || ! $this->isChainWrapper($current)) {
+                return false;
             }
-        }
-        if (! $isWrapper) {
-            return false;
+
+            $current = $current instanceof AttributedHttpException ? $current->original() : $current->getPrevious();
         }
 
-        $origin = ExceptionInspector::origin($e);
-        if ($origin === $e) {
-            return false;
+        return false;
+    }
+
+    private function isChainWrapper(Throwable $e): bool
+    {
+        if ($e instanceof AttributedHttpException) {
+            return true;
         }
-        foreach ($classes as $class) {
-            if ($origin instanceof $class) {
+
+        foreach ((array) $this->cfg('pass_through_chain_wrappers', [\Illuminate\View\ViewException::class]) as $wrapper) {
+            if (is_string($wrapper) && $e instanceof $wrapper) {
                 return true;
             }
         }
@@ -290,7 +290,7 @@ final class ErrorManager implements ErrorManagerInterface
         // I-01/I-07: push, nu add (un request poate produce mai multe erori); vizibil, nu hidden (altfel nu ajunge nicăieri).
         Context::push('errors', [
             'error_id' => ErrorIdentity::for($e),
-            'class'    => ExceptionInspector::origin($e)::class,
+            'class'    => ExceptionInspector::subject($e)::class,
             'code'     => ExceptionInspector::errorCode($e),
             'context'  => ExceptionInspector::sanitizedContext($e),
         ]);

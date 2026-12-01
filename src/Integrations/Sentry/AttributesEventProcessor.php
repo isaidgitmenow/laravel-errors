@@ -35,10 +35,10 @@ final class AttributesEventProcessor
 
     private function decorate(\Sentry\Event $event, \Throwable $e): void
     {
-        $origin = ExceptionInspector::origin($e);       // după mapare, $e e wrapper-ul
+        $subject = ExceptionInspector::subject($e);     // după mapare, $e e wrapper-ul
 
         $event->setTag('error_id', ErrorIdentity::for($e));
-        $event->setTag('exception_class', $origin::class);   // titlul issue-ului va fi al wrapper-ului; tag-ul păstrează clasa reală
+        $event->setTag('exception_class', $subject::class);   // titlul issue-ului va fi al wrapper-ului; tag-ul păstrează clasa reală
 
         if (($code = ExceptionInspector::errorCode($e)) !== null) {
             $event->setTag('error_code', $code);

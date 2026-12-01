@@ -398,6 +398,12 @@ This release fixes several behaviours that did not match the documentation. Most
 - **Filament: no stale notification after a full-page error.** The default notification is sent only for AJAX/Livewire requests.
 - **Laravel's log line shows the thrown exception's message** as `original_message` when it wraps an attributed cause without being a framework wrapper.
 - **Masks are UTF-8 safe.** `#[Sensitive]` masks count characters, invalid UTF-8 in the context is repaired, and the database audit sink never loses a row to a JSON encoding error.
+- **A plain chained exception is described by itself, not by its root cause.** For `new RuntimeException('Checkout failed', previous: $pdoException)` the log's `original_message`, the client message (`expose_messages => 'always'` or debug mode), the `exception` of `ExceptionReported` / `ExceptionRendered` and the `class` in `Context` are the `RuntimeException`'s, so the SQL of the cause no longer reaches the client. Framework wrappers (`pass_through_chain_wrappers`) are still looked through.
+- **`pass_through` follows the same chain rule.** A `pass_through` cause is honoured only behind framework wrappers (a `LogicException` wrapping a `ModelNotFoundException` inside a view is a 500, not a 404), and an attributed `pass_through` subclass is pass-through inside a view as well as when thrown directly.
+- **With `map_http_code`, a `map()` you registered for a parent class wins**, whether you call it before or after `ErrorHandler::handle()`.
+- **`#[LogAs]` and the levels derived from `#[HttpCode]` work without `errors:cache`.** In production without the cache file (and with every `integrate_with_laravel` flag off) the level is registered when the exception is first reported.
+- **The `error_id` is added only to JSON objects.** A response whose top-level payload is a list keeps its shape and gets only the `X-Error-Id` header.
+- **`errors:doctor`'s `pass_through` warning is accurate.** It lists `#[DontReport]` when `integrate_with_laravel.dont_report` is off, and `#[RateLimit]` as ignored only outside production (or everywhere when `native_throttle` is off).
 
 ---
 ## 🧪 Testing

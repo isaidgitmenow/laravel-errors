@@ -35,9 +35,9 @@ final class LogReporter implements ErrorReporterInterface
     public function report(Throwable $e): bool
     {
         $level   = ExceptionInspector::logLevel($e);
-        $message = ExceptionInspector::origin($e)->getMessage();
+        $message = ExceptionInspector::subject($e)->getMessage();
         $context = [
-            'exception'     => ExceptionInspector::origin($e),      // F-25: Throwable → Monolog randează stack trace-ul (originalul, nu wrapper-ul)
+            'exception'     => ExceptionInspector::subject($e),     // F-25: Throwable → Monolog randează stack trace-ul (originalul, nu wrapper-ul)
             'error_id'      => ErrorIdentity::for($e),
             'error_code'    => ExceptionInspector::errorCode($e),
             'error_context' => ExceptionInspector::sanitizedContext($e),   // sub cheie proprie: nu suprascrie meta
@@ -59,7 +59,7 @@ final class LogReporter implements ErrorReporterInterface
                 // excepția însăși ajunge deja pe canalul default prin Laravel, nu o mai scriem a doua oară.
                 CriticalLog::once(
                     'laravel-errors #[ReportTo] misconfigured',
-                    new InvalidConfigurationException("Unknown log channel [{$channel}] in #[ReportTo] on " . ExceptionInspector::origin($e)::class . '.'),
+                    new InvalidConfigurationException("Unknown log channel [{$channel}] in #[ReportTo] on " . ExceptionInspector::subject($e)::class . '.'),
                 );
                 continue;
             }

@@ -41,17 +41,25 @@ final class ErrorHandler
         //    Nu o închidere pe Throwable: s-ar înregistra cu cheia Throwable și, fiind prima potrivire,
         //    ar bloca toate map()-urile aplicației.
         //    Sărite: clasele din errors.pass_through (Laravel le tratează singur; wrap() nu le-ar împacheta oricum) și
-        //    clasele pe care aplicația le-a mapat deja — Handler::map() ține o singură mapare per clasă și ar suprascrie-o.
+        //    clasele pe care aplicația le-a mapat deja, direct sau printr-o clasă părinte — Handler::map() ține o singură
+        //    mapare per clasă și ar suprascrie-o, iar Handler::mapException() folosește PRIMA potrivire is_a().
+        //    Un map() al aplicației înregistrat DUPĂ handle() ar veni după intrările noastre: îl căutăm la runtime.
         if ($flags['map_http_code'] ?? false) {
             $mapper      = app(AttributedExceptionMapper::class);
             $mapper->useHandler($exceptions->handler);
-            $appMapped   = self::handlerProperty($exceptions, 'exceptionMap');
+            $appMapped   = array_keys(self::handlerProperty($exceptions, 'exceptionMap'));
             $passThrough = (array) ($config['pass_through'] ?? []);
+            $ours        = [];
             foreach ($cache->classesWith('http_code', 'translated_message', 'error_code') as $class) {
-                if (array_key_exists($class, $appMapped) || self::isA($class, $passThrough)) {
+                if (self::isA($class, $appMapped) || self::isA($class, $passThrough)) {
                     continue;
                 }
-                $exceptions->map($class, fn (Throwable $e) => $mapper->wrap($e));
+                $ours[$class] = true;
+                $exceptions->map($class, static function (Throwable $e) use ($mapper, $exceptions, &$ours): Throwable {
+                    $appMapper = self::appMapperFor($exceptions, $e, $ours);
+
+                    return $appMapper !== null ? $appMapper($e) : $mapper->wrap($e);
+                });
             }
         }
 
@@ -104,9 +112,11 @@ final class ErrorHandler
 
         // 3. Nivelul de log. Pe familia de wrapper-e (o singură dată, indiferent câte clase există)
         //    și pe clasele nemapate din cache.
-        $levels = AttributedHttpException::levelMap();
+        $levels        = AttributedHttpException::levelMap();
+        $packageLevels = [];   // clasele cărora pachetul le-a dat nivelul (vezi registerLevelLazily())
         foreach ($levels as $psr => $wrapperClass) {
             $exceptions->level($wrapperClass, $psr);
+            $packageLevels[$wrapperClass] = true;
         }
         // Handler::mapLogLevel() ia PRIMA potrivire instanceof → subclasele (mai adânci) se înregistrează înaintea
         // părinților, altfel un părinte ar impune nivelul lui și subclaselor care își declară propriul nivel.
@@ -117,8 +127,11 @@ final class ErrorHandler
             if (is_string($level) && isset($levels[$level]) && is_subclass_of($class, Throwable::class)) {
                 /** @var 'debug'|'info'|'notice'|'warning'|'error'|'critical'|'alert'|'emergency' $level  validat prin isset($levels[$level]) */
                 $exceptions->level($class, $level);
+                $packageLevels[$class] = true;
             }
         }
+        // Cache-ul poate fi gol (producție fără bootstrap/cache/errors.php și fără flag-uri active): atunci clasele
+        // atribuite primesc nivelul la primul report — callback-ul pachetului rulează înainte de mapLogLevel().
 
         // 4. Îmbogățirea liniei de log Laravel — LogReporter e scos din default încă din 2.0.
         //    Handler::exceptionContext() NU protejează contextCallbacks: o excepție aici ar opri logarea
@@ -180,7 +193,11 @@ final class ErrorHandler
             OriginalHandlerHooks::registerRender($exceptions, $renderAnchor, before: true);
         }
 
-        $packageReport = $exceptions->report(fn (Throwable $e): bool => app(ErrorManagerInterface::class)->report($e));
+        $packageReport = $exceptions->report(static function (Throwable $e) use ($exceptions, &$packageLevels): bool {
+            self::registerLevelLazily($exceptions, $e, $packageLevels);
+
+            return app(ErrorManagerInterface::class)->report($e);
+        });
         $packageRender = fn (Throwable $e, Request $req) => app(ErrorManagerInterface::class)->render($e, $req);
         $exceptions->render($packageRender);
 
@@ -191,18 +208,77 @@ final class ErrorHandler
     }
 
     /**
-     * Mesajul excepției descrise de atribute. Un lanț netransparent (`new LogicException('x', previous:
-     * $attributedCause)`) e o eroare nouă (governing() gol): mesajul ei, nu al cauzei atribuite.
+     * Mesajul excepției care descrie eroarea (subject()): un lanț netransparent (`new RuntimeException('x',
+     * previous: $pdo)`) e o eroare nouă — mesajul ei, nu al cauzei (atribuite sau nu).
      */
     private static function originalMessage(Throwable $e): string
     {
-        $origin = ExceptionInspector::origin($e);
+        return ExceptionInspector::subject($e)->getMessage();
+    }
 
-        if (ExceptionInspector::hasOwnAttributes($origin) && ExceptionInspector::governing($e) === []) {
-            return ($e instanceof AttributedHttpException ? $e->original() : $e)->getMessage();
+    /**
+     * map()-ul aplicației (nu al pachetului) care se potrivește excepției, oriunde ar fi în exceptionMap.
+     *
+     * @param array<string, true> $ours
+     */
+    private static function appMapperFor(Exceptions $exceptions, Throwable $e, array $ours): ?callable
+    {
+        foreach (self::handlerProperty($exceptions, 'exceptionMap') as $class => $mapper) {
+            if (! isset($ours[$class]) && is_string($class) && is_a($e, $class) && is_callable($mapper)) {
+                return $mapper;
+            }
         }
 
-        return $origin->getMessage();
+        return null;
+    }
+
+    /**
+     * Nivelul de log al clasei aruncate, când pasul 3 nu l-a putut înregistra (cache gol). Aceeași regulă ca pasul 3:
+     * doar clasele cu atribute proprii/moștenite, inserate înaintea primei clase părinte înregistrate de pachet
+     * (altfel nivelul părintelui l-ar acoperi), dar după level()-urile aplicației. Nu aruncă niciodată.
+     *
+     * @param array<string, true> $packageLevels
+     */
+    private static function registerLevelLazily(Exceptions $exceptions, Throwable $e, array &$packageLevels): void
+    {
+        try {
+            $class = $e::class;
+            if (isset($packageLevels[$class])) {
+                return;
+            }
+
+            $data  = ExceptionInspector::attributes($e);
+            $level = $data['log_as'] ?? self::derivedLevel($data);
+            if (! in_array($level, ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'], true)) {
+                return;
+            }
+
+            $packageLevels[$class] = true;
+            $ours                  = $packageLevels;
+
+            (function () use ($class, $level, $ours): void {
+                /** @var \Illuminate\Foundation\Exceptions\Handler $this */
+                if (array_key_exists($class, $this->levels)) {
+                    return;   // aplicația i-a dat deja nivelul
+                }
+
+                $sorted   = [];
+                $inserted = false;
+                foreach ($this->levels as $type => $existing) {
+                    if (! $inserted && isset($ours[$type]) && is_subclass_of($class, (string) $type)) {
+                        $sorted[$class] = $level;
+                        $inserted       = true;
+                    }
+                    $sorted[$type] = $existing;
+                }
+                if (! $inserted) {
+                    $sorted[$class] = $level;
+                }
+                $this->levels = $sorted;
+            })->call($exceptions->handler);
+        } catch (Throwable $failure) {
+            CriticalLog::once('laravel-errors lazy log level failed', $failure, ['for' => $e::class]);
+        }
     }
 
     /** @return array<array-key, mixed> */

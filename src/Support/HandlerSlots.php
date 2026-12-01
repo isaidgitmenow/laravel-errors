@@ -82,7 +82,7 @@ final class HandlerSlots
         if ($ours && ! $response->headers->has(self::RENDERED_HEADER)) {
             // Laravel a randat (renderele noastre au întors null / n-au fost atinse): emitem noi evenimentul.
             $this->dispatch(new ExceptionRendered(
-                exception: ExceptionInspector::origin($e),
+                exception: ExceptionInspector::subject($e),
                 errorId:   ErrorIdentity::for($e),
                 response:  $response,
                 renderer:  null,
@@ -129,7 +129,9 @@ final class HandlerSlots
 
         $response->headers->set($header, $id);
 
-        if ($response instanceof JsonResponse) {
+        // Doar într-un obiect JSON: o listă (`[{...}]`) ar deveni `{"0":{...},"error_id":...}` și ar strica clienții.
+        // getData() (fără assoc) distinge `{}` de `[]`, pe care getData(true) le întoarce identic.
+        if ($response instanceof JsonResponse && is_object($response->getData())) {
             $data = $response->getData(true);
             if (is_array($data) && ! array_key_exists($key, $data)) {
                 $response->setData($data + [$key => $id]);

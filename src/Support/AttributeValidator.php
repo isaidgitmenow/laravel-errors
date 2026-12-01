@@ -99,8 +99,11 @@ final class AttributeValidator
     }
 
     /**
-     * Atributele citite doar de renderele / reporterii pachetului, pe care o clasă din errors.pass_through le pierde.
-     * #[LogAs] și #[DontReport] rămân aplicate nativ (level(), dontReportWhen()).
+     * Atributele pe care o clasă din errors.pass_through le pierde: cele citite doar de renderele / reporterii
+     * pachetului (ErrorManager iese imediat pentru pass-through). Rămân aplicate nativ:
+     *   #[LogAs] / nivelul derivat — prin level(), mereu;
+     *   #[DontReport] — prin dontReportWhen(), doar cu errors.integrate_with_laravel.dont_report activ;
+     *   #[RateLimit] — prin throttle(), doar în producție cu errors.native_throttle activ.
      *
      * @param  array<string, mixed> $data
      * @return list<string>
@@ -124,9 +127,16 @@ final class AttributeValidator
             'error_code'         => '#[ErrorCode]',
             'retry_after'        => '#[RetryAfter]',
             'report_to'          => '#[ReportTo]',
-            'rate_limit'         => '#[RateLimit]',
             'audit'              => '#[Audit]',
         ];
+
+        if (! config('errors.integrate_with_laravel.dont_report', false)) {
+            $names['dont_report'] = '#[DontReport]';
+        }
+
+        $names['rate_limit'] = config('errors.native_throttle', true)
+            ? '#[RateLimit] (outside production)'
+            : '#[RateLimit]';
 
         return array_values(array_intersect_key($names, $data));
     }

@@ -35,11 +35,11 @@ final class MessageResolver
         $mode = $config['expose_messages'] ?? 'attributed';
 
         if ($mode === 'always' || app()->hasDebugModeEnabled()) {
-            return ExceptionInspector::origin($e)->getMessage();
+            return ExceptionInspector::subject($e)->getMessage();
         }
 
         if ($mode === 'attributed' && ExceptionInspector::hasHttpCodeAttribute($e)) {
-            return ExceptionInspector::origin($e)->getMessage();
+            return ExceptionInspector::subject($e)->getMessage();
         }
 
         return self::fallback($statusCode, $e, $config);
