@@ -8,6 +8,7 @@ namespace Isaidgitmenow\LaravelErrors;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Http\Request;
+use Illuminate\Support\Lottery;
 use Illuminate\Validation\ValidationException;
 use Isaidgitmenow\LaravelErrors\Contracts\ErrorManagerInterface;
 use Isaidgitmenow\LaravelErrors\Exceptions\AttributedHttpException;
@@ -74,9 +75,21 @@ final class ErrorHandler
                     return false;
                 });
             } elseif ($plain !== []) {
-                // Laravel 11 nu are dontReportWhen(): lista nativă, fără părinții unei subclase #[Audit] din cache
-                // (dontReport() compară cu instanceof și ar suprima și subclasa auditată).
-                $exceptions->dontReport(self::withoutAuditedDescendants($plain, $cache->classesWith('audit')));
+                // Laravel 11 nu are dontReportWhen(). dontReport([...]) ar suprima prin instanceof și o subclasă #[Audit].
+                // Singurul hook per instanță din shouldntReport() pe Laravel 11 e throttle(): un Lottery al cărui
+                // rezultat e mereu `false` înseamnă „nu raporta" (shouldntReport() întoarce ! $lottery($e)).
+                // Înregistrat înaintea throttle-ului nativ (pasul 5): pentru restul excepțiilor întoarce null.
+                $exceptions->throttle(static function (Throwable $e) use ($plain): ?Lottery {
+                    foreach ($plain as $class) {
+                        if ($e instanceof $class) {
+                            return ExceptionInspector::audit($e) === null
+                                ? Lottery::odds(0, 1)->winner(static fn (): bool => false)
+                                : null;
+                        }
+                    }
+
+                    return null;
+                });
             }
         }
 
@@ -166,24 +179,6 @@ final class ErrorHandler
             OriginalHandlerHooks::registerReport($exceptions, $reportAnchor, before: false);
             OriginalHandlerHooks::registerRender($exceptions, $renderAnchor, before: false);
         }
-    }
-
-    /**
-     * @param  list<class-string> $classes
-     * @param  list<class-string> $audited
-     * @return list<class-string>
-     */
-    private static function withoutAuditedDescendants(array $classes, array $audited): array
-    {
-        return array_values(array_filter($classes, static function (string $class) use ($audited): bool {
-            foreach ($audited as $child) {
-                if (is_subclass_of($child, $class)) {
-                    return false;
-                }
-            }
-
-            return true;
-        }));
     }
 
     private static function depth(string $class): int

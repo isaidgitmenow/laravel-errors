@@ -7,9 +7,11 @@ namespace Isaidgitmenow\LaravelErrors\Support;
 
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Foundation\Exceptions\Handler;
+use Isaidgitmenow\LaravelErrors\Contracts\ErrorManagerInterface;
 use Isaidgitmenow\LaravelErrors\ExceptionInspector;
 use Isaidgitmenow\LaravelErrors\Exceptions\AttributedHttpException;
 use Isaidgitmenow\LaravelErrors\Exceptions\SuppressedAttributedHttpException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 use WeakMap;
 
@@ -43,9 +45,17 @@ final class AttributedExceptionMapper
         // Rulează în Handler::mapException(), ÎNAINTE de orice try al pachetului: o eroare aici (cache, mesaj tradus,
         // atribut invalid) ar înlocui excepția reală atât la report cât și la render. Eșec → excepția nemapată.
         try {
+            // errors.pass_through (ValidationException, AuthenticationException, HttpException...): Laravel are propriul
+            // răspuns pentru ele (câmpuri de validare, redirect la login, status + headere). Un wrapper l-ar ascunde și,
+            // fără #[HttpCode], ar deveni 500. Atributele lor (#[ErrorCode]...) rămân citite de renderere/reporteri.
+            if (app(ErrorManagerInterface::class)->isPassThrough($e)) {
+                return $e;
+            }
+
             $status  = ExceptionInspector::httpCode($e);
             $message = MessageResolver::public($e, $status, (array) $this->config->get('errors', []));
-            $headers = [];
+            // Un HttpExceptionInterface propriu (nu pass-through) își păstrează headerele (Allow, X-RateLimit-*...).
+            $headers = $e instanceof HttpExceptionInterface ? $e->getHeaders() : [];
 
             if (($retry = ExceptionInspector::retryAfter($e)) !== null) {
                 $headers['Retry-After'] = (string) $retry;

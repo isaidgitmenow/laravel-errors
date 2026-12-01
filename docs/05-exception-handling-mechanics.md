@@ -142,12 +142,15 @@ This pattern works for any pass-through exception you want to decorate. `HttpRes
 
 ## 🔗 Integrating with Laravel's Handler (`integrate_with_laravel`)
 
-`ErrorHandler::handle()` always routes reporting and rendering through the package. The `integrate_with_laravel` flags in `config/errors.php` additionally translate attributes into Laravel's own Handler registrations:
+`ErrorHandler::handle()` always routes reporting and rendering through the package. The `integrate_with_laravel` flags in `config/errors.php` additionally translate attributes into Laravel's own Handler registrations.
+
+`map_http_code` never wraps an exception that is in `pass_through` (by default `ValidationException`, `AuthenticationException`, `AuthorizationException`, Symfony's `HttpException`, `ModelNotFoundException`, `TokenMismatchException` and `HttpResponseException`), even if a subclass carries `#[ErrorCode]` or `#[TranslatedMessage]`: Laravel keeps building its own response (field errors, login redirect, status and headers). Other exceptions that implement `HttpExceptionInterface` keep their own headers. The wrapper extends `\Exception`, not `\RuntimeException`, so rules you register for `RuntimeException` do not apply to mapped exceptions of other classes.
+
 
 | Flag | What it registers |
 |---|---|
 | `map_http_code` | A `map()` per attributed class (`#[HttpCode]`, `#[TranslatedMessage]` or `#[ErrorCode]`) that turns the exception into an `AttributedHttpException` carrying the status, public message and headers. |
-| `dont_report` | A per-instance `dontReportWhen()` check for `#[DontReport]` classes that are not mapped (mapped ones use a `ShouldntReport` wrapper). Laravel 11 has no `dontReportWhen()`, so there the classes go to `dontReport()` instead, except parents of an `#[Audit]` class (see below). |
+| `dont_report` | A per-instance check for `#[DontReport]` classes that are not mapped (mapped ones use a `ShouldntReport` wrapper): `dontReportWhen()` on Laravel 12+, and on Laravel 11 (which has no `dontReportWhen()`) a `throttle()` callback that returns an always-losing `Lottery` for them, Laravel's only per-instance "don't report" hook there. |
 | `json_decision` | `shouldRenderJsonWhen()` through `HandlerSlots` and `api_prefixes`. |
 
 ### `map_http_code` and your own Handler hooks
@@ -175,7 +178,7 @@ Two hooks are **not** forwarded: `level()` and `throttle()` registered for the o
 
 Laravel-level suppression never drops an audit record:
 
-- With `dont_report`, a subclass carrying `#[Audit]` under a `#[DontReport]` parent is still passed to the package, which runs only `AuditReporter` for it. On Laravel 11 the parent itself is then not registered with `dontReport()` either; the package's own `report()` still keeps it out of the logs, but `$handler->shouldReport()` returns `true` for it.
+- With `dont_report`, a subclass carrying `#[Audit]` under a `#[DontReport]` parent is still passed to the package, which runs only `AuditReporter` for it. The parent itself stays suppressed natively, on every Laravel version.
 - With `native_throttle` (production), `throttle()` returns no limit for audited classes. Their other reporters are still limited by `RateLimitedReporter`.
 
 ---

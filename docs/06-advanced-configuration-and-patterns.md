@@ -360,7 +360,7 @@ To guarantee zero performance impact in production, the `ExceptionInspector` uti
 
 Under **Laravel Octane** (Swoole or RoadRunner) and long-running queue workers, the application stays bootstrapped in memory across many requests or jobs.
 
-The package automatically cleans up per unit of work. The `ErrorsServiceProvider` registers listeners on `\Laravel\Octane\Events\RequestTerminated` (if Octane is installed) as well as queue worker events (`JobProcessed`, `JobExceptionOccurred`) to flush caches and memoized state:
+The package automatically cleans up per unit of work. The `ErrorsServiceProvider` registers listeners on `\Laravel\Octane\Events\RequestTerminated` (if Octane is installed) as well as queue worker events (`JobProcessing`, `JobProcessed`) to flush caches and memoized state. It deliberately does not flush on `JobExceptionOccurred` or `JobFailed`: the worker fires those before it reports the exception, and flushing there would give the report a new `error_id` and defeat `dontReportDuplicates()`. The state of a failed job is cleared when the next job starts:
 
 ```php
 // This happens automatically on request and job boundaries:

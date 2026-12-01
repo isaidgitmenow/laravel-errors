@@ -336,3 +336,95 @@ describe('non-finite floats in the context', function () {
         expect(json_decode((string) ($inserted['context'] ?? ''), true))->toBe(['ratio' => 0, 'ok' => 1]);
     });
 });
+
+// ---------------------------------------------------------------- third review regressions
+
+#[HttpCode(409)]
+class CrConflict extends RuntimeException {}
+
+final class CrBrokenStringable implements Stringable
+{
+    public function __toString(): string
+    {
+        throw new LogicException('relation not loaded');
+    }
+}
+
+describe('WebRenderer generic 4xx / 5xx pages', function () {
+    beforeEach(function () {
+        $this->viewDir = sys_get_temp_dir() . '/laravel-errors-xx-' . uniqid();
+        File::ensureDirectoryExists($this->viewDir);
+        file_put_contents("{$this->viewDir}/4xx.blade.php", 'app-4xx');
+        view()->replaceNamespace('errors', [$this->viewDir]);
+    });
+
+    afterEach(fn () => File::deleteDirectory($this->viewDir));
+
+    it('uses the app\'s errors::4xx page when there is no page for the exact status', function () {
+        $response = (new WebRenderer())->render(new CrConflict('x'), Request::create('/'));
+
+        expect($response?->getStatusCode())->toBe(409)
+            ->and($response?->getContent())->toBe('app-4xx');
+    });
+
+    it('still prefers the package page when prefer_laravel_views is false', function () {
+        $response = (new WebRenderer(['web_renderer' => ['prefer_laravel_views' => false]]))->render(new CrConflict('x'), Request::create('/'));
+
+        expect((string) $response?->getContent())->toContain('<h1>409</h1>');
+    });
+});
+
+describe('queue workers', function () {
+    it('keeps the error id until the worker has reported the failed job, and resets it for the next job', function () {
+        $e   = new RuntimeException('job failed');
+        $job = Mockery::mock(Illuminate\Contracts\Queue\Job::class)->shouldIgnoreMissing();
+        $job->shouldReceive('payload')->andReturn([]);
+        $id  = Isaidgitmenow\LaravelErrors\Support\ErrorIdentity::for($e);
+
+        event(new Illuminate\Queue\Events\JobExceptionOccurred('sync', $job, $e));
+        expect(Isaidgitmenow\LaravelErrors\Support\ErrorIdentity::for($e))->toBe($id);
+
+        event(new Illuminate\Queue\Events\JobProcessing('sync', $job));
+        expect(Isaidgitmenow\LaravelErrors\Support\ErrorIdentity::for($e))->not->toBe($id);
+    });
+});
+
+describe('DatabaseAuditSink column limits', function () {
+    it('scrubs and truncates the message and the request id instead of losing the row', function () {
+        $inserted = null;
+        $builder  = Mockery::mock();
+        $builder->shouldReceive('insert')->once()->andReturnUsing(function (array $data) use (&$inserted) {
+            $inserted = $data;
+
+            return true;
+        });
+        DB::shouldReceive('table')->with('cr_audit')->andReturn($builder);
+
+        (new DatabaseAuditSink('cr_audit'))->write(new AuditRecord(
+            errorId: 'id', exceptionClass: 'X', message: "bad \xC8 byte", httpStatus: 500, errorCode: null,
+            logLevel: 'error', category: 'general', retention: '7 years',
+            retainUntil: new DateTimeImmutable('+7 years'), context: [], requestId: str_repeat('ș', 300),
+        ));
+
+        expect(mb_check_encoding($inserted['message'], 'UTF-8'))->toBeTrue()
+            ->and(strlen($inserted['request_id']))->toBeLessThanOrEqual(255)
+            ->and(mb_check_encoding($inserted['request_id'], 'UTF-8'))->toBeTrue();
+    });
+});
+
+describe('Masker with a Stringable whose __toString() throws', function () {
+    it('redacts that value instead of failing', function () {
+        expect(Masker::mask(new CrBrokenStringable(), 'last4'))->toBe(Masker::REDACTED);
+    });
+});
+
+describe('#[Audit] retention', function () {
+    it('rejects an interval it cannot parse', function () {
+        expect(fn () => new Isaidgitmenow\LaravelErrors\Attributes\Audit(retention: '7 yeras'))
+            ->toThrow(InvalidArgumentException::class, '7 yeras');
+    });
+
+    it('accepts the documented formats', function (string $retention) {
+        expect((new Isaidgitmenow\LaravelErrors\Attributes\Audit(retention: $retention))->retention)->toBe($retention);
+    })->with(['7 years', '90 days', '30d', 'P7Y']);
+});

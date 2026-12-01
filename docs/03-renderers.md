@@ -36,7 +36,7 @@ The package uses a Strategy Pipeline to automatically identify the request type 
 
 The `WebRenderer` resolves Blade templates using an orderly fallback chain:
 1. **Application views**: `resources/views/errors/{status}.blade.php` (e.g. `errors.404`)
-2. **Laravel vendor views**: `errors::{status}` (registered by Laravel's error view paths)
+2. **Laravel error views**: `errors::{status}`, then `errors::4xx` / `errors::5xx` (your generic pages in `resources/views/errors/`), in the same order as Laravel's own handler
 3. **Package fallback view**: `laravel-errors::error` (shipped with the package)
 4. **Laravel core fallback**: returns `null` if none exist, allowing Laravel's native handler to render its default page.
 
@@ -44,7 +44,7 @@ Steps 2 and 3 swap when you prefer the package page over Laravel's default error
 
 ```php
 // config/errors.php
-'web_renderer' => ['prefer_laravel_views' => false],   // laravel-errors::error before errors::{status}
+'web_renderer' => ['prefer_laravel_views' => false],   // laravel-errors::error before errors::{status} and errors::4xx/5xx
 ```
 
 To customise the package page, publish it and edit `resources/views/vendor/laravel-errors/error.blade.php`:

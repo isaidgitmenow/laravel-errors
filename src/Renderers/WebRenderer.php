@@ -57,10 +57,11 @@ final class WebRenderer implements ExceptionRendererInterface
             (new RegisterErrorViewPaths())();
         }
 
-        $candidates = ["errors::{$status}", 'laravel-errors::error'];
-        if (! ($this->config['web_renderer']['prefer_laravel_views'] ?? true)) {
-            $candidates = array_reverse($candidates);
-        }
+        // Same order as Handler::getHttpExceptionView(): the exact status, then the app's generic 4xx / 5xx page.
+        $laravel    = ["errors::{$status}", 'errors::' . intdiv($status, 100) . 'xx'];
+        $candidates = ($this->config['web_renderer']['prefer_laravel_views'] ?? true)
+            ? [...$laravel, 'laravel-errors::error']
+            : ['laravel-errors::error', ...$laravel];
 
         foreach ($candidates as $view) {
             if (view()->exists($view)) {

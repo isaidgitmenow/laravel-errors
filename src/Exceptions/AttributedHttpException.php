@@ -12,6 +12,8 @@ use Throwable;
  * Wrapper-ul prin care o excepție atribuită devine „HTTP" pentru Laravel.
  *
  * NU extinde Symfony\HttpException: aceea e în Handler::$internalDontReport și ar opri raportarea.
+ * Extinde \Exception, nu \RuntimeException: regulile aplicației pentru RuntimeException (dontReport, level(),
+ * callback-uri tipate) nu au voie să lovească o excepție mapată a cărei clasă originală nu e RuntimeException.
  * Implementează doar interfața, pe care Laravel o verifică pentru status/randare.
  *
  * Mesajul primit e cel PUBLIC (MessageResolver) — Laravel nu maschează HttpExceptionInterface.
@@ -20,7 +22,7 @@ use Throwable;
  * Sub-clasele există pentru că Handler compară cu instanceof: level() se înregistrează pe ele o singură
  * dată (I-11), iar SuppressedAttributedHttpException implementează ShouldntReport (#[DontReport]).
  */
-abstract class AttributedHttpException extends \RuntimeException implements HttpExceptionInterface
+abstract class AttributedHttpException extends \Exception implements HttpExceptionInterface
 {
     /** @param array<string, string> $headers */
     public function __construct(

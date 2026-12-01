@@ -48,7 +48,9 @@ final class AttributesEventProcessor
         $event->setContext('error', ExceptionInspector::sanitizedContext($e));
 
         // Nivelul doar când e declarat/derivabil din atribute — altfel am suprascrie scope-ul setat de aplicație.
-        $attrs = ExceptionInspector::attributes($origin);
+        // governing(), nu attributes($origin): logLevel() citește tot de acolo; o cauză atribuită în spatele unei
+        // excepții noi (LogicException) nu decide nivelul, deci nici nu suprascriem nivelul scope-ului.
+        $attrs = ExceptionInspector::governing($e);
         if (isset($attrs['log_as']) || isset($attrs['http_code'])) {
             $event->setLevel(self::severity(ExceptionInspector::logLevel($e)));
         }

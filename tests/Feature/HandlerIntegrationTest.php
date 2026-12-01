@@ -18,9 +18,11 @@ use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\AuditedQuietChildExcep
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\AuditedQuietException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\AuditedThrottledException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\CodedException;
+use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\CodedValidationException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\CriticalLevelException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\DelegatingException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\MappedCardDeclinedException;
+use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\MappedConflictException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\MappedNotFoundException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\MappedPaymentException;
 use Isaidgitmenow\LaravelErrors\Tests\Fixtures\Exceptions\MappedShouldntReportException;
@@ -387,15 +389,9 @@ describe('#[Audit] is never suppressed by Laravel-level registrations', function
     it('keeps an #[Audit] subclass of a #[DontReport] parent reportable', function () {
         $handler = wireHandler(['dont_report' => true]);
 
-        expect($handler->shouldReport(new AuditedQuietChildException('x')))->toBeTrue();
-
-        // Laravel 12+: the parent is still suppressed natively (dontReportWhen per instance). Laravel 11 has no
-        // dontReportWhen(), so the parent is left to the package's own report(), which returns false for it.
-        if (method_exists($handler, 'dontReportWhen')) {
-            expect($handler->shouldReport(new QuietParentException('x')))->toBeFalse();
-        } else {
-            expect(app(\Isaidgitmenow\LaravelErrors\Contracts\ErrorManagerInterface::class)->report(new QuietParentException('x')))->toBeFalse();
-        }
+        // Both natively, per instance: dontReportWhen() on Laravel 12+, a throttle() Lottery on Laravel 11.
+        expect($handler->shouldReport(new AuditedQuietChildException('x')))->toBeTrue()
+            ->and($handler->shouldReport(new QuietParentException('x')))->toBeFalse();
     });
 
     it('does not let the native throttle drop #[Audit] + #[RateLimit] exceptions', function () {
@@ -422,12 +418,15 @@ describe('map_http_code keeps Laravel\'s own "never report" rules for the origin
         \Illuminate\Support\Facades\Log::shouldNotHaveReceived('error');
     });
 
-    it('does not report a mapped HttpException subclass (Laravel\'s internal dontReport list)', function () {
+    it('leaves an attributed HttpException subclass to Laravel (pass-through): not wrapped, not reported', function () {
         $handler = wireHandler(['map_http_code' => true]);
-        $e       = new MappedNotFoundException('x');
+        $e       = new MappedNotFoundException('x', null, 0, ['X-Custom' => '1']);
 
-        expect(handlerCall($handler, 'mapException', $e))->toBeInstanceOf(AttributedHttpException::class)
-            ->and(handlerCall($handler, 'shouldntReport', handlerCall($handler, 'mapException', $e)))->toBeTrue();
+        $mapped = handlerCall($handler, 'mapException', $e);
+
+        expect($mapped)->toBe($e)
+            ->and(handlerCall($handler, 'shouldntReport', $mapped))->toBeTrue()
+            ->and($handler->render(Request::create('/x'), $e)->getStatusCode())->toBe(404);
     });
 });
 
@@ -472,5 +471,30 @@ describe('map_http_code keeps the order of app hooks registered before ErrorHand
         $handler->report(new MappedPaymentException('x'));
 
         expect($order)->toBe(['package', 'app']);
+    });
+});
+
+// ------------------------------------------------------------------------------------------------ third review regressions
+
+describe('map_http_code and framework exceptions', function () {
+    it('leaves a pass-through exception with only #[ErrorCode] to Laravel: a 422 with the field errors', function () {
+        $handler = wireHandler(['map_http_code' => true]);
+        $e       = CodedValidationException::withMessages(['email' => 'The email is invalid.']);
+
+        $response = $handler->render(Request::create('/orders', 'POST', server: ['HTTP_ACCEPT' => 'application/json']), $e);
+
+        expect(handlerCall($handler, 'mapException', $e))->toBe($e)
+            ->and($response->getStatusCode())->toBe(422)
+            ->and(json_decode((string) $response->getContent(), true)['errors'] ?? null)->toBe(['email' => ['The email is invalid.']]);
+    });
+
+    it('does not apply the app\'s RuntimeException rules to a mapped exception that is not one', function () {
+        $handler = wireHandler(['map_http_code' => true]);
+        $handler->dontReport([RuntimeException::class]);
+        \Illuminate\Support\Facades\Log::spy();
+
+        $handler->report(new MappedConflictException('conflict'));
+
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')->once();
     });
 });

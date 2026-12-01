@@ -452,6 +452,8 @@ When thrown, the `AuditReporter` persists an `AuditRecord` containing:
 
 A sink that fails is logged on the critical log and does not stop the other sinks.
 
+The database sink never loses a row to data it does not control: the context is JSON-encoded with invalid UTF-8 replaced, and the text columns (the exception message, the client-supplied `X-Request-Id`, the user ID...) are made valid UTF-8 and cut to the column sizes of the published migrations (255 bytes for strings, 65 535 for `message`, 32 for `retention`).
+
 Even if the exception is decorated with `#[DontReport]`, the `AuditReporter` (which implements `ReportsIgnoredExceptions`) still executes, guaranteeing that compliance records are never lost.
 
 ---

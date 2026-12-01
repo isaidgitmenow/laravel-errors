@@ -18,7 +18,11 @@ final class Masker
             return self::REDACTED;   // array/obiect marcat sensibil: nu încercăm să fim deștepți
         }
 
-        $s = (string) $value;
+        try {
+            $s = (string) $value;   // __toString() poate arunca (model neîncărcat): o valoare, nu tot contextul
+        } catch (\Throwable) {
+            return self::REDACTED;
+        }
 
         // Pe caractere, nu pe bytes: tăierea unui caracter multibyte (ș, é, emoji) produce UTF-8 invalid,
         // iar json_encode() din sink-ul de audit / răspunsul API eșuează.

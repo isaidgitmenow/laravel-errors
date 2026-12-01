@@ -27,6 +27,36 @@ final class DatabaseAuditSink implements AuditSink
         }
         $data['context'] = $context;
 
+        // Coloanele text vin din date pe care nu le controlăm (mesajul excepției, header-ul X-Request-Id): UTF-8 valid
+        // și tăiate la dimensiunea coloanei din migrare, altfel MySQL strict respinge rândul („Data too long").
+        foreach (self::COLUMN_BYTES as $column => $bytes) {
+            if (isset($data[$column]) && is_string($data[$column])) {
+                $data[$column] = self::fit($data[$column], $bytes);
+            }
+        }
+
         DB::table($this->table)->insert($data);
+    }
+
+    /** Dimensiunile din migrările publicate (string = 255, text = 65 535 bytes, retention = 32). */
+    private const COLUMN_BYTES = [
+        'error_id'        => 255,
+        'exception_class' => 255,
+        'message'         => 65535,
+        'error_code'      => 255,
+        'log_level'       => 255,
+        'category'        => 255,
+        'retention'       => 32,
+        'user_id'         => 255,
+        'request_id'      => 255,
+    ];
+
+    private static function fit(string $value, int $bytes): string
+    {
+        if (! mb_check_encoding($value, 'UTF-8')) {
+            $value = mb_scrub($value, 'UTF-8');
+        }
+
+        return strlen($value) > $bytes ? mb_strcut($value, 0, $bytes, 'UTF-8') : $value;
     }
 }

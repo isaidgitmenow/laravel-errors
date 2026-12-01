@@ -386,6 +386,11 @@ This release fixes several behaviours that did not match the documentation. Most
 - **With `map_http_code`, Laravel's own "never report" rules still apply** to attributed `ShouldntReport` exceptions and `HttpException` subclasses, and hooks registered before `ErrorHandler::handle()` run before the package's pipeline.
 - **A `#[TranslatedMessage]` parameter method that throws no longer breaks reporting and rendering.** The parameter becomes an empty string and the failure is logged once.
 - **`INF`/`NAN` in the context** are stored as the strings `INF`, `-INF` and `NAN`, and never cost an audit row.
+- **`map_http_code` no longer wraps `pass_through` exceptions.** A `ValidationException` or `AuthenticationException` subclass with only `#[ErrorCode]` keeps Laravel's own response (422 with field errors, login redirect) instead of becoming a 500. The wrapper now extends `\Exception` instead of `\RuntimeException`.
+- **`WebRenderer` uses your `errors/4xx` and `errors/5xx` pages** for statuses without a dedicated view, like Laravel does.
+- **`#[Audit(retention: ...)]` is validated.** An interval Carbon cannot parse throws when the attribute is read (so `errors:cache` and `errors:doctor` fail) instead of disabling the audit at runtime.
+- **Queue workers keep the `error_id` of a failed job until it is reported.** The per-job state is now flushed on `JobProcessing` and `JobProcessed`, not on `JobExceptionOccurred`.
+- **The database audit sink cleans the message and request id**, so an invalid byte or a long `X-Request-Id` no longer loses the row on MySQL strict mode.
 - **Masks are UTF-8 safe.** `#[Sensitive]` masks count characters, invalid UTF-8 in the context is repaired, and the database audit sink never loses a row to a JSON encoding error.
 
 ---

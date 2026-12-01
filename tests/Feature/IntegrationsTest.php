@@ -207,6 +207,13 @@ describe('Sentry AttributesEventProcessor', function () {
         expect((string) $event->getLevel())->toBe((string) Severity::fatal());
     });
 
+    it('does not override the level when the level-bearing cause is wrapped by a new exception', function () {
+        $e     = new \LogicException('ledger out of sync', 0, new CriticalFailure());
+        $event = (new AttributesEventProcessor())(Event::createEvent(), EventHint::fromArray(['exception' => $e]));
+
+        expect($event->getLevel())->toBeNull();
+    });
+
     it('does not override the level of exceptions without level attributes', function () {
         $event = (new AttributesEventProcessor())(Event::createEvent(), EventHint::fromArray(['exception' => new RuntimeException()]));
 

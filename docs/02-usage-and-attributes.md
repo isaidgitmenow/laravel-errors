@@ -254,6 +254,8 @@ use Isaidgitmenow\LaravelErrors\Attributes\Audit;
 class PaymentFailedException extends \Exception {}
 ```
 
+`retention` is validated when the attribute is read: it must be an interval Carbon understands (`'7 years'`, `'90 days'`, `'30d'`, `'P7Y'`), at most 32 characters (the size of the `retention` column). A typo such as `'7 yeras'` makes `errors:cache`, `errors:doctor` and the attribute scan fail, instead of silently skipping every audit record at runtime.
+
 An audited exception is always audited, even when something else says not to report it: `#[DontReport]` on the class or on a parent class (also with `integrate_with_laravel.dont_report`), or `#[RateLimit]` (also with `native_throttle`). Only the audit runs for a `#[DontReport]` + `#[Audit]` exception; the other reporters and Laravel's log line stay silent.
 
 ### `#[ErrorCode(string $code, ?string $type = null, ?string $title = null)]`
@@ -279,7 +281,7 @@ class SecurityBreachException extends \Exception {}
 ### `#[Sensitive(string $mask = 'full')]`
 Used on public properties inside the exception class to automatically mask their value before they are logged or added to the context. Supported masks: `full` (the default, outputs `[REDACTED]`), `first_last` (`j***n`), `last4` (`****1234`), `email` (`j***@example.com`), `hash` (`hmac:` + 12 hex chars of an HMAC-SHA256 keyed with your `APP_KEY`), and `length` (`[REDACTED:16]`). Any other value throws when the attribute is read.
 
-Masks count characters, not bytes, so multibyte values (`ștefan@x.ro` → `ș***@x.ro`) stay valid UTF-8. Context values that are not valid UTF-8 are repaired (invalid bytes become `U+FFFD`) before they reach logs, the audit sink or a JSON response.
+Masks count characters, not bytes, so multibyte values (`ștefan@x.ro` → `ș***@x.ro`) stay valid UTF-8. A `Stringable` value whose `__toString()` throws (for example a model whose relation is not loaded) is replaced with `[REDACTED]`; the rest of the context is kept. Context values that are not valid UTF-8 are repaired (invalid bytes become `U+FFFD`) before they reach logs, the audit sink or a JSON response.
 
 ```php
 use Isaidgitmenow\LaravelErrors\Attributes\Sensitive;
