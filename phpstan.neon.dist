@@ -40,3 +40,7 @@ parameters:
         # PHPStan thinks optimizes() always exists in Laravel 11+, but we check for older versions
         - message: "#Call to function method_exists.* and 'optimizes' will always evaluate to true.#"
           reportUnmatched: false
+
+        # dontReportWhen() exists from Laravel 12; on Laravel 11 ErrorHandler falls back to dontReport()
+        - message: "#Call to function method_exists.* and 'dontReportWhen' will always evaluate to true.#"
+          reportUnmatched: false

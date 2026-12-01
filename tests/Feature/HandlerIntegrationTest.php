@@ -336,6 +336,9 @@ describe('app hooks typed on the original class, with map_http_code', function (
 
     it('applies the app\'s dontReportWhen() callbacks to the original class', function () {
         $handler = wireHandler(['map_http_code' => true]);
+        if (! method_exists($handler, 'dontReportWhen')) {
+            $this->markTestSkipped('dontReportWhen() does not exist on Laravel 11.');
+        }
         $handler->dontReportWhen(fn (Throwable $e) => $e instanceof MappedPaymentException);
 
         $mapped = handlerCall($handler, 'mapException', new MappedPaymentException('x'));
@@ -384,8 +387,15 @@ describe('#[Audit] is never suppressed by Laravel-level registrations', function
     it('keeps an #[Audit] subclass of a #[DontReport] parent reportable', function () {
         $handler = wireHandler(['dont_report' => true]);
 
-        expect($handler->shouldReport(new QuietParentException('x')))->toBeFalse()
-            ->and($handler->shouldReport(new AuditedQuietChildException('x')))->toBeTrue();
+        expect($handler->shouldReport(new AuditedQuietChildException('x')))->toBeTrue();
+
+        // Laravel 12+: the parent is still suppressed natively (dontReportWhen per instance). Laravel 11 has no
+        // dontReportWhen(), so the parent is left to the package's own report(), which returns false for it.
+        if (method_exists($handler, 'dontReportWhen')) {
+            expect($handler->shouldReport(new QuietParentException('x')))->toBeFalse();
+        } else {
+            expect(app(\Isaidgitmenow\LaravelErrors\Contracts\ErrorManagerInterface::class)->report(new QuietParentException('x')))->toBeFalse();
+        }
     });
 
     it('does not let the native throttle drop #[Audit] + #[RateLimit] exceptions', function () {

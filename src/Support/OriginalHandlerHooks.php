@@ -28,50 +28,43 @@ use Throwable;
  *   $exceptions->report(fn (PaymentFailed $e) => ...);
  *   $exceptions->render(fn (PaymentFailed $e, Request $r) => ...);
  *
- * Podurile de aici reaplică toate acestea pe original(). Listele sunt citite la RUNTIME, deci prind și hook-urile
+ * „Nu raporta" e decis la mapare (laravelIgnores() → wrapper ShouldntReport); pentru report()/render() există
+ * poduri care reaplică hook-urile pe original(). Listele sunt citite la RUNTIME, deci prind și hook-urile
  * înregistrate după ErrorHandler::handle(). Pentru report()/render() există câte un pod ÎNAINTE și unul DUPĂ
  * callback-ul pachetului, ca fiecare callback al aplicației să ruleze în aceeași poziție ca fără mapare.
  * level() și throttle() NU sunt transmise: folosiți #[LogAs] / #[RateLimit] pe clasă.
  */
 final class OriginalHandlerHooks
 {
-    /** Podul de dontReport — rulează în shouldntReport(), înainte de throttle și de orice reporter. */
-    public static function registerDontReport(Exceptions $exceptions): void
+    /**
+     * Ar ignora Laravel originalul dacă l-ar vedea? ShouldntReport, dontReport() / $internalDontReport
+     * (HttpException...) și, pe Laravel 12+, dontReportWhen(). Folosit de AttributedExceptionMapper ca să aleagă
+     * wrapper-ul ShouldntReport — funcționează pe toate versiunile, inclusiv Laravel 11 (fără dontReportWhen()).
+     * Listele sunt citite la momentul mapării, deci prind și hook-urile înregistrate după ErrorHandler::handle().
+     */
+    public static function laravelIgnores(Throwable $original, ?Handler $handler): bool
     {
-        $handler = $exceptions->handler;
-        $bridge  = null;
+        if ($original instanceof ShouldntReport) {
+            return true;
+        }
 
-        $bridge = function (Throwable $e) use ($handler, &$bridge): bool {
-            if (! $e instanceof AttributedHttpException) {
-                return false;
-            }
+        if ($handler === null) {
+            return false;
+        }
 
-            $original = $e->original();
-
-            // Ce Laravel ar fi ignorat oricum pentru original: ShouldntReport și $internalDontReport (HttpException...).
-            if ($original instanceof ShouldntReport) {
+        foreach ([...self::read($handler, 'dontReport'), ...self::read($handler, 'internalDontReport')] as $type) {
+            if (is_string($type) && $original instanceof $type) {
                 return true;
             }
+        }
 
-            foreach ([...self::read($handler, 'dontReport'), ...self::read($handler, 'internalDontReport')] as $type) {
-                if (is_string($type) && $original instanceof $type) {
-                    return true;
-                }
+        foreach (self::read($handler, 'dontReportCallbacks') as $callback) {
+            if ($callback instanceof Closure && self::accepts($callback, $original) && $callback($original) === true) {
+                return true;
             }
+        }
 
-            foreach (self::read($handler, 'dontReportCallbacks') as $callback) {
-                if ($callback === $bridge || ! $callback instanceof Closure || ! self::accepts($callback, $original)) {
-                    continue;
-                }
-                if ($callback($original) === true) {
-                    return true;
-                }
-            }
-
-            return false;
-        };
-
-        $exceptions->dontReportWhen($bridge);
+        return false;
     }
 
     /**

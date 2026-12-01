@@ -6,6 +6,7 @@ declare(strict_types=1);
 namespace Isaidgitmenow\LaravelErrors\Support;
 
 use Illuminate\Contracts\Config\Repository;
+use Illuminate\Foundation\Exceptions\Handler;
 use Isaidgitmenow\LaravelErrors\ExceptionInspector;
 use Isaidgitmenow\LaravelErrors\Exceptions\AttributedHttpException;
 use Isaidgitmenow\LaravelErrors\Exceptions\SuppressedAttributedHttpException;
@@ -16,6 +17,9 @@ final class AttributedExceptionMapper
 {
     /** @var WeakMap<Throwable, AttributedHttpException> */
     private WeakMap $wrappers;
+
+    /** Handler-ul în care ErrorHandler::handle() a înregistrat map()-urile — sursa regulilor „nu raporta". */
+    private ?Handler $handler = null;
 
     public function __construct(private readonly Repository $config)
     {
@@ -47,7 +51,10 @@ final class AttributedExceptionMapper
                 $headers['Retry-After'] = (string) $retry;
             }
 
-            $suppress = ExceptionInspector::shouldNotReport($e) && ExceptionInspector::audit($e) === null;
+            // ShouldntReport wrapper: #[DontReport] fără #[Audit], sau ce Laravel ar fi ignorat pentru original
+            // (ShouldntReport, dontReport()/$internalDontReport, dontReportWhen()) — Handler-ul vede doar wrapper-ul.
+            $suppress = (ExceptionInspector::shouldNotReport($e) && ExceptionInspector::audit($e) === null)
+                || OriginalHandlerHooks::laravelIgnores($e, $this->handler);
 
             $class = $suppress
                 ? SuppressedAttributedHttpException::class
@@ -59,6 +66,11 @@ final class AttributedExceptionMapper
 
             return $e;
         }
+    }
+
+    public function useHandler(Handler $handler): void
+    {
+        $this->handler = $handler;
     }
 
     public function flush(): void

@@ -41,6 +41,7 @@ final class ErrorHandler
         //    ar bloca toate map()-urile aplicației.
         if ($flags['map_http_code'] ?? false) {
             $mapper = app(AttributedExceptionMapper::class);
+            $mapper->useHandler($exceptions->handler);
             foreach ($cache->classesWith('http_code', 'translated_message', 'error_code') as $class) {
                 $exceptions->map($class, fn (Throwable $e) => $mapper->wrap($e));
             }
@@ -62,7 +63,7 @@ final class ErrorHandler
                 }
                 $plain[] = $class;
             }
-            if ($plain !== []) {
+            if ($plain !== [] && method_exists($exceptions, 'dontReportWhen')) {
                 $exceptions->dontReportWhen(static function (Throwable $e) use ($plain): bool {
                     foreach ($plain as $class) {
                         if ($e instanceof $class) {
@@ -72,12 +73,11 @@ final class ErrorHandler
 
                     return false;
                 });
+            } elseif ($plain !== []) {
+                // Laravel 11 nu are dontReportWhen(): lista nativă, fără părinții unei subclase #[Audit] din cache
+                // (dontReport() compară cu instanceof și ar suprima și subclasa auditată).
+                $exceptions->dontReport(self::withoutAuditedDescendants($plain, $cache->classesWith('audit')));
             }
-        }
-
-        // 2b. Cu maparea activă, Handler-ul vede wrapper-ul: dontReport/dontReportWhen ale aplicației se reaplică pe original.
-        if ($flags['map_http_code'] ?? false) {
-            OriginalHandlerHooks::registerDontReport($exceptions);
         }
 
         // 3. Nivelul de log. Pe familia de wrapper-e (o singură dată, indiferent câte clase există)
@@ -166,6 +166,24 @@ final class ErrorHandler
             OriginalHandlerHooks::registerReport($exceptions, $reportAnchor, before: false);
             OriginalHandlerHooks::registerRender($exceptions, $renderAnchor, before: false);
         }
+    }
+
+    /**
+     * @param  list<class-string> $classes
+     * @param  list<class-string> $audited
+     * @return list<class-string>
+     */
+    private static function withoutAuditedDescendants(array $classes, array $audited): array
+    {
+        return array_values(array_filter($classes, static function (string $class) use ($audited): bool {
+            foreach ($audited as $child) {
+                if (is_subclass_of($child, $class)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }));
     }
 
     private static function depth(string $class): int

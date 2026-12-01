@@ -147,7 +147,7 @@ This pattern works for any pass-through exception you want to decorate. `HttpRes
 | Flag | What it registers |
 |---|---|
 | `map_http_code` | A `map()` per attributed class (`#[HttpCode]`, `#[TranslatedMessage]` or `#[ErrorCode]`) that turns the exception into an `AttributedHttpException` carrying the status, public message and headers. |
-| `dont_report` | A `dontReportWhen()` check for `#[DontReport]` classes that are not mapped (mapped ones use a `ShouldntReport` wrapper). |
+| `dont_report` | A per-instance `dontReportWhen()` check for `#[DontReport]` classes that are not mapped (mapped ones use a `ShouldntReport` wrapper). Laravel 11 has no `dontReportWhen()`, so there the classes go to `dontReport()` instead, except parents of an `#[Audit]` class (see below). |
 | `json_decision` | `shouldRenderJsonWhen()` through `HandlerSlots` and `api_prefixes`. |
 
 ### `map_http_code` and your own Handler hooks
@@ -159,7 +159,7 @@ Once an exception is mapped, Laravel's Handler sees the wrapper, not your class.
     ErrorHandler::handle($exceptions);
 
     $exceptions->dontReport([PaymentFailed::class]);                               // checked against the original
-    $exceptions->dontReportWhen(fn (Throwable $e) => $e instanceof PaymentFailed);  // called with the original
+    $exceptions->dontReportWhen(fn (Throwable $e) => $e instanceof PaymentFailed);  // called with the original (Laravel 12+)
     $exceptions->report(fn (PaymentFailed $e) => Slack::send($e->getMessage()));    // receives the original
     $exceptions->render(fn (PaymentFailed $e, Request $r) => response('...', 402)); // receives the original
 })
@@ -167,7 +167,7 @@ Once an exception is mapped, Laravel's Handler sees the wrapper, not your class.
 
 `report()` and `render()` callbacks keep the order they would have without mapping. Callbacks registered **before** `ErrorHandler::handle()` run before the package's pipeline (a `report()` callback returning `false` stops it, a `render()` callback's response wins). Callbacks registered **after** it run after the pipeline, so a render callback there is only reached when the package renders nothing (for example when it yields to Ignition in debug mode).
 
-Laravel's own "never report" rules still apply to the original class: an attributed exception that implements `ShouldntReport`, or that Laravel ignores internally (for example a subclass of Symfony's `HttpException`), is not reported after mapping either.
+The "don't report" decision is taken when the exception is mapped: if Laravel would ignore the original, the package uses its `ShouldntReport` wrapper. This works the same on Laravel 11, 12 and 13. Laravel's own "never report" rules therefore still apply to the original class: an attributed exception that implements `ShouldntReport`, or that Laravel ignores internally (for example a subclass of Symfony's `HttpException`), is not reported after mapping either.
 
 Two hooks are **not** forwarded: `level()` and `throttle()` registered for the original class do not match the wrapper. Declare them on the class instead with `#[LogAs]` and `#[RateLimit]`.
 
@@ -175,7 +175,7 @@ Two hooks are **not** forwarded: `level()` and `throttle()` registered for the o
 
 Laravel-level suppression never drops an audit record:
 
-- With `dont_report`, a subclass carrying `#[Audit]` under a `#[DontReport]` parent is still passed to the package, which runs only `AuditReporter` for it.
+- With `dont_report`, a subclass carrying `#[Audit]` under a `#[DontReport]` parent is still passed to the package, which runs only `AuditReporter` for it. On Laravel 11 the parent itself is then not registered with `dontReport()` either; the package's own `report()` still keeps it out of the logs, but `$handler->shouldReport()` returns `true` for it.
 - With `native_throttle` (production), `throttle()` returns no limit for audited classes. Their other reporters are still limited by `RateLimitedReporter`.
 
 ---
