@@ -66,10 +66,36 @@ final class ExceptionHook extends ComponentHook
         $stopPropagation();
     }
 
+    /**
+     * Componenta rulează pe o pagină a unui panou Filament (pagini, widget-uri, relation managers)?
+     * Un panou curent nu ajunge: Filament 3 face panoul default „curent" la înregistrare, deci pe ORICE request —
+     * o componentă Livewire din afara panoului ar primi o notificare pusă în sesiune, care apare abia pe pagina
+     * următoare. Aceeași regulă ca FilamentDetector: calea panoului, comparată cu pagina pe care e montată
+     * componenta (Livewire::originalPath(), nu `livewire/update`).
+     */
     private function isFilamentPanel(): bool
     {
-        // Panoul e setat de middleware-ul panoului pe ruta livewire/update scoped — acoperă pagini, widget-uri, relation managers.
-        return class_exists(\Filament\Facades\Filament::class)
-            && \Filament\Facades\Filament::getCurrentPanel() !== null;
+        if (! class_exists(\Filament\Facades\Filament::class)) {
+            return false;
+        }
+
+        try {
+            $panel = \Filament\Facades\Filament::getCurrentPanel();
+            if ($panel === null) {
+                return false;
+            }
+
+            $panelPath = trim((string) $panel->getPath(), '/');
+            if ($panelPath === '') {
+                return true;   // panou la rădăcină: toate paginile îi aparțin
+            }
+
+            // Pe un request livewire/update: calea paginii pe care a fost montată componenta (memo din snapshot).
+            $pagePath = trim((string) app(\Livewire\LivewireManager::class)->originalPath(), '/');
+
+            return $pagePath === $panelPath || str_starts_with($pagePath . '/', $panelPath . '/');
+        } catch (Throwable) {
+            return false;
+        }
     }
 }

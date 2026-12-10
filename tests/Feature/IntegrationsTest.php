@@ -138,14 +138,32 @@ describe('Livewire ExceptionHook (livewire_mode = hook)', function () {
         expect($reported)->toBe([])->and($stopped)->toBeFalse();
     });
 
-    it('also sends a Filament notification when a panel is active', function () {
+    it('also sends a Filament notification when the component runs on a panel page', function (string $page) {
         \Filament\Facades\Filament::$panel = 'admin';
+        $this->app->instance('request', \Illuminate\Http\Request::create($page));
+        $hook = new \Isaidgitmenow\LaravelErrors\Integrations\Livewire\ExceptionHook();
+        $hook->setComponent(new ActionComponent());
 
-        Livewire::test(ActionComponent::class)->call('pay');
+        $afterAction = $hook->call('pay', [], fn () => null);
+        $hook->exception(new CardDeclined('Your card was declined.'), fn () => null);
+        $afterAction();
 
         expect(\Filament\Notifications\Notification::$lastNotification)
             ->toMatchArray(['title' => 'Your card was declined.', 'danger' => true]);
-    });
+    })->with(['/admin', '/admin/orders/5']);
+
+    it('sends no Filament notification outside the panel, although Filament 3 always has a current panel', function (string $page) {
+        \Filament\Facades\Filament::$panel = 'admin';   // the default panel is "current" on every request in Filament 3
+        $this->app->instance('request', \Illuminate\Http\Request::create($page));
+        $hook = new \Isaidgitmenow\LaravelErrors\Integrations\Livewire\ExceptionHook();
+        $hook->setComponent(new ActionComponent());
+
+        $afterAction = $hook->call('pay', [], fn () => null);
+        $hook->exception(new CardDeclined('Your card was declined.'), fn () => null);
+        $afterAction();
+
+        expect(\Filament\Notifications\Notification::$lastNotification)->toBe([]);   // flushed in beforeEach
+    })->with(['/shop/checkout', '/administrator']);
 
     it('lets pass-through exceptions (validation) reach Livewire\'s native handling', function () {
         Livewire::test(ActionComponent::class)

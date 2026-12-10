@@ -43,6 +43,7 @@ This release changes many behaviours that did not match the documentation. The f
 - An empty entry in `errors.sanitize` no longer redacts every context key.
 - `errors:doctor` / `errors:cache` warn when `#[TranslatedMessage]` points at a translation group instead of a string.
 - `ddd:error` supports an absolute `ddd.domain_path`.
+- Livewire hook: the Filament notification is sent only for components on a panel page. Filament 3 marks the default panel as current on every request, so Livewire components outside the panel got a notification flashed to the session, shown on the next page.
 - Outside production, deleting, renaming or copying an exception file invalidates the memoized attribute scan.
 - `#[DontReport]`, `#[Audit]`, `#[LogAs]`, `#[RateLimit]` and the Handler hooks are applied consistently with `map_http_code`, on Laravel 11, 12 and 13. See the Upgrading list for every case.
 

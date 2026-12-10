@@ -416,6 +416,7 @@ This release fixes several behaviours that did not match the documentation. Most
 - **The configuration is validated more strictly at boot.** Detectors, renderers and reporters in `errors.contexts` / `errors.reporters` must implement the package contracts. With `errors.audit.enabled`, every sink must be valid, and the `log_channel` sink needs its channel in `logging.channels`. Before, a wrong class was skipped silently, and audit rows for an undefined channel ended up in `laravel.log`.
 - **A reporter that cannot be built no longer stops the others.** The failure is logged once; the remaining reporters, `ExceptionReported` and `metrics` still run. `AuditReporter` also keeps the row when the user or request id cannot be resolved.
 - **New: `errors.audit.connection`.** The database audit sink and the published migrations can use a dedicated connection, so an audit row survives the rollback of the transaction in which the exception was reported. Migrations you published earlier keep using the default connection (see [the audit docs](docs/04-reporters-and-integrations.md)).
+- **Filament notifications from the Livewire hook stay on panel pages.** A Livewire component outside your Filament panel no longer flashes a notification that shows up on the next page (Filament 3 always has a current panel).
 
 ---
 ## 🧪 Testing

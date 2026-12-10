@@ -9,7 +9,7 @@ The package uses a Strategy Pipeline to automatically identify the request type 
 - **`FilamentRenderer`**: For AJAX/Livewire requests it sends a native Filament `Notification` (title = the public message, `danger()`) and returns the JSON error payload. For full-page requests it returns `null` so Laravel renders the error page, without a notification (it would show up on the next page). A `filament_handler` replaces the notification and is called for both kinds of request.
 
 > [!NOTE]
-> Filament pages are Livewire components, and `LivewireDetector` comes before `FilamentDetector` in the default `contexts` order. Exceptions thrown inside Livewire **actions** are handled by the Livewire hook (see below), which also shows the Filament notification when a panel is active.
+> Filament pages are Livewire components, and `LivewireDetector` comes before `FilamentDetector` in the default `contexts` order. Exceptions thrown inside Livewire **actions** are handled by the Livewire hook (see below), which also shows the Filament notification when the component runs on a page of a panel (the panel's path, compared with the page the component is on).
 
 ### ⚡ Livewire
 - **`LivewireDetector`**: Matches requests carrying the `X-Livewire` header. Implements `InteractiveContextDetector`, which tells the `ErrorManager` to keep control even in debug mode (instead of yielding to Ignition).
@@ -190,7 +190,7 @@ A common pain point in Livewire development is that a backend `500 Server Error`
 
 The package handles Livewire in one of two modes (`livewire_mode` in `config/errors.php`):
 
-- **`'hook'` (default)**: a Livewire component hook catches exceptions thrown inside component **actions** (button clicks, form submits). It reports the exception, dispatches a `laravel-errors:error` browser event with `status`, `message`, `errorId` and `code`, shows a Filament notification when a panel is active, and stops the exception so the component keeps its state. Exceptions during mount, hydrate or render, pass-through exceptions, and everything in debug mode (when `respect_debug_mode` is on) continue to Laravel's handler, where the `LivewireRenderer` returns the JSON payload.
+- **`'hook'` (default)**: a Livewire component hook catches exceptions thrown inside component **actions** (button clicks, form submits). It reports the exception, dispatches a `laravel-errors:error` browser event with `status`, `message`, `errorId` and `code`, shows a Filament notification when the component runs on a page of a Filament panel, and stops the exception so the component keeps its state. Exceptions during mount, hydrate or render, pass-through exceptions, and everything in debug mode (when `respect_debug_mode` is on) continue to Laravel's handler, where the `LivewireRenderer` returns the JSON payload.
 - **`'json'`**: every exception in a request with the `X-Livewire` header goes to the `LivewireRenderer`, which returns the JSON payload.
 
 ### Basic Usage
