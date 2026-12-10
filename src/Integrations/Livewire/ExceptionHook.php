@@ -7,6 +7,7 @@ namespace Isaidgitmenow\LaravelErrors\Integrations\Livewire;
 
 use Isaidgitmenow\LaravelErrors\Contracts\ErrorManagerInterface;
 use Isaidgitmenow\LaravelErrors\ExceptionInspector;
+use Isaidgitmenow\LaravelErrors\Support\CriticalLog;
 use Isaidgitmenow\LaravelErrors\Support\ErrorIdentity;
 use Isaidgitmenow\LaravelErrors\Support\MessageResolver;
 use Livewire\ComponentHook;
@@ -59,8 +60,14 @@ final class ExceptionHook extends ComponentHook
         );
 
         if ($this->isFilamentPanel()) {
-            // dehydrate rulează normal → Filament emite notificationsSent → notificarea apare în acest round-trip
-            \Filament\Notifications\Notification::make()->title($message)->danger()->send();
+            // dehydrate rulează normal → Filament emite notificationsSent → notificarea apare în acest round-trip.
+            // Ca în FilamentRenderer: notificarea e un bonus (cere sesiune) — o eroare aici ar înlocui excepția reală,
+            // deja raportată, iar evenimentul laravel-errors:error a plecat oricum.
+            try {
+                \Filament\Notifications\Notification::make()->title($message)->danger()->send();
+            } catch (Throwable $failure) {
+                CriticalLog::once('laravel-errors Filament notification failed', $failure, ['for' => $e::class]);
+            }
         }
 
         $stopPropagation();

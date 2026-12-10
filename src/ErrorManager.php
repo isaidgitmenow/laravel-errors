@@ -76,6 +76,7 @@ final class ErrorManager implements ErrorManagerInterface
                     $reporter = app($reporterClass);
 
                     if (! $reporter instanceof ErrorReporterInterface) {
+                        self::ignored($reporterClass, ErrorReporterInterface::class);   // addReporter() nu trece prin validarea de la boot
                         continue;
                     }
                     if ($suppress && ! $reporter instanceof ReportsIgnoredExceptions) {
@@ -141,6 +142,7 @@ final class ErrorManager implements ErrorManagerInterface
 
             $renderer = app($rendererClass);
             if (! $renderer instanceof ExceptionRendererInterface) {
+                self::ignored($rendererClass, ExceptionRendererInterface::class);
                 return null;
             }
 
@@ -262,7 +264,11 @@ final class ErrorManager implements ErrorManagerInterface
         // să suprascrie renderer-ul unui detector deja listat în errors.contexts.
         foreach ($this->customContexts + (array) $this->cfg('contexts', []) as $detectorClass => $rendererClass) {
             $detector = app($detectorClass);
-            if ($detector instanceof ContextDetectorInterface && $detector->detect($e, $request)) {
+            if (! $detector instanceof ContextDetectorInterface) {
+                self::ignored($detectorClass, ContextDetectorInterface::class);   // addContext() nu trece prin validarea de la boot
+                continue;
+            }
+            if ($detector->detect($e, $request)) {
                 return [$detector, $rendererClass];
             }
         }
@@ -317,6 +323,15 @@ final class ErrorManager implements ErrorManagerInterface
     private function contextName(?ContextDetectorInterface $detector): string
     {
         return $detector === null ? 'web' : strtolower((string) preg_replace('/Detector$/', '', class_basename($detector)));
+    }
+
+    /** O clasă înregistrată la runtime care nu implementează contractul: ignorată, dar nu tăcut. */
+    private static function ignored(string $class, string $contract): void
+    {
+        CriticalLog::once(
+            'laravel-errors ignored a class that does not implement its contract',
+            new \Isaidgitmenow\LaravelErrors\Exceptions\InvalidConfigurationException("[{$class}] must implement {$contract}."),
+        );
     }
 
     private function dispatch(object $event): void

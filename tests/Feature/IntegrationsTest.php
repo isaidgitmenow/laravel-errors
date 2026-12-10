@@ -152,6 +152,25 @@ describe('Livewire ExceptionHook (livewire_mode = hook)', function () {
             ->toMatchArray(['title' => 'Your card was declined.', 'danger' => true]);
     })->with(['/admin', '/admin/orders/5']);
 
+    it('still stops the exception and dispatches the event when the Filament notification fails', function () {
+        \Filament\Facades\Filament::$panel = 'admin';
+        \Filament\Notifications\Notification::$failSend = true;
+        Log::spy();
+        $this->app->instance('request', \Illuminate\Http\Request::create('/admin/orders'));
+        $hook = new \Isaidgitmenow\LaravelErrors\Integrations\Livewire\ExceptionHook();
+        $hook->setComponent(new ActionComponent());
+        $stopped = false;
+
+        $afterAction = $hook->call('pay', [], fn () => null);
+        $hook->exception(new CardDeclined('Your card was declined.'), function () use (&$stopped) {
+            $stopped = true;
+        });
+        $afterAction();
+
+        expect($stopped)->toBeTrue();
+        Log::shouldHaveReceived('critical')->withArgs(fn (string $message) => str_contains($message, 'Filament notification failed'));
+    });
+
     it('sends no Filament notification outside the panel, although Filament 3 always has a current panel', function (string $page) {
         \Filament\Facades\Filament::$panel = 'admin';   // the default panel is "current" on every request in Filament 3
         $this->app->instance('request', \Illuminate\Http\Request::create($page));

@@ -39,7 +39,9 @@ This release changes many behaviours that did not match the documentation. The f
 - `errors:cache` writes the cache file atomically.
 - A reporter that cannot be built (for example a misconfigured audit sink) no longer stops the other reporters, `ExceptionReported` and `metrics`.
 - `AuditReporter` writes the row even when the user or request id cannot be resolved (undefined auth guard, failing user provider).
-- The respond slot never replaces an already rendered response when adding `error_id` or `Retry-After` fails.
+- The respond slot never replaces an already rendered response when adding `error_id` or `Retry-After`, or building the `ExceptionRendered` event, fails.
+- Livewire hook: a Filament notification that cannot be sent no longer replaces the (already reported) exception.
+- Reporters, detectors and renderers registered at runtime (`addReporter()`, `addContext()`) that do not implement the package contracts are logged once instead of being skipped silently.
 - An empty entry in `errors.sanitize` no longer redacts every context key.
 - `errors:doctor` / `errors:cache` warn when `#[TranslatedMessage]` points at a translation group instead of a string.
 - `ddd:error` supports an absolute `ddd.domain_path`.

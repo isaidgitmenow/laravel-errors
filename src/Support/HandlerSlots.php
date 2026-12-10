@@ -104,13 +104,22 @@ final class HandlerSlots
 
         if ($ours && ! $renderedByPackage) {
             // Laravel a randat (renderele noastre au întors null / n-au fost atinse): emitem noi evenimentul.
-            $this->dispatch(new ExceptionRendered(
-                exception: ExceptionInspector::subject($e),
-                errorId:   ErrorIdentity::for($e),
-                response:  $response,
-                renderer:  null,
-                context:   'laravel',
-            ));
+            // Argumentele (subject(), error_id) se calculează ÎNAINTE de dispatch() și de try-ul lui: tot aici în try.
+            try {
+                $event = new ExceptionRendered(
+                    exception: ExceptionInspector::subject($e),
+                    errorId:   ErrorIdentity::for($e),
+                    response:  $response,
+                    renderer:  null,
+                    context:   'laravel',
+                );
+            } catch (Throwable $failure) {
+                CriticalLog::once('laravel-errors respond slot failed', $failure, ['for' => $e::class]);
+                $event = null;
+            }
+            if ($event !== null) {
+                $this->dispatch($event);
+            }
         }
 
         foreach ($this->respond as $cb) {

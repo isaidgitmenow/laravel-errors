@@ -77,8 +77,9 @@ namespace Filament\Notifications {
             public function title($t) { self::$lastNotification['title'] = $t; return $this; }
             public function body($b) { self::$lastNotification['body'] = $b; return $this; }
             public function danger() { self::$lastNotification['danger'] = true; return $this; }
-            public function send() { return $this; }
-            public static function flush() { self::$lastNotification = []; }
+            public static $failSend = false;   // simulates send() without a session
+            public function send() { if (self::$failSend) { throw new \RuntimeException('Session store not set on request.'); } return $this; }
+            public static function flush() { self::$lastNotification = []; self::$failSend = false; }
         }
     }
 }
