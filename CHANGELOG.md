@@ -16,6 +16,11 @@ This release changes many behaviours that did not match the documentation. The f
 - `LogReporter` only handles `#[ReportTo]` exceptions.
 - The package view moved to the `laravel-errors::` namespace. A view customised in `resources/views/vendor/errors` keeps working.
 - The `map_http_code` wrapper extends `\Exception` instead of `\RuntimeException`. It no longer wraps `pass_through` exceptions.
+- Stricter boot-time validation. `errors.contexts` detectors and renderers, and `errors.reporters`, must implement the package contracts. With `errors.audit.enabled`, every audit sink must be `database`, `log_channel` (with a channel defined in `logging.channels`) or an `AuditSink` class. Before, these were skipped silently, or the audit rows went to `laravel.log`.
+
+### Added
+
+- `errors.audit.connection` (`ERRORS_AUDIT_CONNECTION`): the connection for the database audit sink and the published migrations. A dedicated connection keeps audit rows when the transaction in which `report($e)` ran is rolled back.
 
 ### Removed
 
@@ -32,6 +37,12 @@ This release changes many behaviours that did not match the documentation. The f
 - The internal `X-Laravel-Errors-Rendered` header no longer reaches clients when the app registers `$exceptions->respond()` after `ErrorHandler::handle()`. Use `LaravelErrors::respond()` to keep the `error_id` and `Retry-After` on those responses.
 - A `#[TranslatedMessage]` whose translation throws (for example with an array parameter) keeps `#[HttpCode]`. Before, the exception became a generic 500.
 - `errors:cache` writes the cache file atomically.
+- A reporter that cannot be built (for example a misconfigured audit sink) no longer stops the other reporters, `ExceptionReported` and `metrics`.
+- `AuditReporter` writes the row even when the user or request id cannot be resolved (undefined auth guard, failing user provider).
+- The respond slot never replaces an already rendered response when adding `error_id` or `Retry-After` fails.
+- An empty entry in `errors.sanitize` no longer redacts every context key.
+- `errors:doctor` / `errors:cache` warn when `#[TranslatedMessage]` points at a translation group instead of a string.
+- `ddd:error` supports an absolute `ddd.domain_path`.
 - Outside production, deleting, renaming or copying an exception file invalidates the memoized attribute scan.
 - `#[DontReport]`, `#[Audit]`, `#[LogAs]`, `#[RateLimit]` and the Handler hooks are applied consistently with `map_http_code`, on Laravel 11, 12 and 13. See the Upgrading list for every case.
 

@@ -48,8 +48,8 @@ final class AuditReporter implements ErrorReporterInterface, BypassesRateLimitin
             retention:      $audit['retention'],
             retainUntil:    \Illuminate\Support\Carbon::now()->add($audit['retention'])->toDateTimeImmutable(),
             context:        ExceptionInspector::sanitizedContext($e),
-            userId:         auth()->check() ? (string) auth()->id() : null,
-            requestId:      request()->header('x-request-id') ?? (request()->route() ? request()->fingerprint() : null),
+            userId:         self::optional('user id', static fn (): ?string => auth()->check() ? (string) auth()->id() : null),
+            requestId:      self::optional('request id', static fn (): ?string => request()->header('x-request-id') ?? (request()->route() ? request()->fingerprint() : null)),
         );
 
         foreach ($this->sinks as $sink) {
@@ -61,5 +61,22 @@ final class AuditReporter implements ErrorReporterInterface, BypassesRateLimitin
         }
 
         return true;
+    }
+
+    /**
+     * Metadate opționale ale rândului de audit. Un guard nedefinit, un provider de utilizatori căzut sau o rută
+     * fără fingerprint nu au voie să piardă rândul: câmpul rămâne null, eșecul se loghează o dată.
+     *
+     * @param \Closure(): ?string $resolve
+     */
+    private static function optional(string $field, \Closure $resolve): ?string
+    {
+        try {
+            return $resolve();
+        } catch (Throwable $failure) {
+            CriticalLog::once("laravel-errors audit {$field} unavailable", $failure);
+
+            return null;
+        }
     }
 }

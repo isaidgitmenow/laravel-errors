@@ -70,20 +70,20 @@ final class ErrorManager implements ErrorManagerInterface
             }
 
             foreach ($this->reporters() as $reporterClass) {
-                $reporter = app($reporterClass);
-
-                if (! $reporter instanceof ErrorReporterInterface) {
-                    continue;
-                }
-                if ($suppress && ! $reporter instanceof ReportsIgnoredExceptions) {
-                    continue;
-                }
-
-                $reporter = $this->wrapWithRateLimit($reporter, $e);
-
-                // Un reporter căzut (Slack timeout, StatsD jos) nu are voie să-i oprească pe cei de după
-                // (ex. AuditReporter), nici evenimentul ExceptionReported / metrics.
+                // Un reporter căzut (Slack timeout, StatsD jos) — sau unul care nu poate fi construit (sink de audit
+                // invalid, dependență lipsă) — nu are voie să-i oprească pe cei de după, nici ExceptionReported / metrics.
                 try {
+                    $reporter = app($reporterClass);
+
+                    if (! $reporter instanceof ErrorReporterInterface) {
+                        continue;
+                    }
+                    if ($suppress && ! $reporter instanceof ReportsIgnoredExceptions) {
+                        continue;
+                    }
+
+                    $reporter = $this->wrapWithRateLimit($reporter, $e);
+
                     if (! $reporter->shouldReport($e)) {
                         continue;
                     }

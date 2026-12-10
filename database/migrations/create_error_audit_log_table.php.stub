@@ -6,6 +6,12 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    /** errors.audit.connection — the same connection DatabaseAuditSink writes to (null = default). */
+    public function getConnection(): ?string
+    {
+        return config('errors.audit.connection') ?: null;
+    }
+
     public function up(): void
     {
         $table = config('errors.audit.table', 'error_audit_log');

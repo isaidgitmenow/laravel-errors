@@ -197,9 +197,14 @@ class MakeDddErrorCommand extends Command
     private function resolveDomainPath(string $domain, string $class): string
     {
         $domainPath = rtrim((string) config('ddd.domain_path', 'src/Domain'), '/\\');
+        $relative   = "{$domainPath}/{$domain}/Exceptions/{$class}.php";
 
-        // base_path() keeps us relative to the Laravel application root.
-        return base_path("{$domainPath}/{$domain}/Exceptions/{$class}.php");
+        // Relative paths are relative to the application root (base_path()). An absolute domain_path is used as is —
+        // the same rule AttributeScanner applies when it adds the DDD paths to the scan; base_path() would mangle it.
+        $absolute = str_starts_with($domainPath, '/') || str_starts_with($domainPath, '\\')
+            || (bool) preg_match('~^[A-Za-z]:[\\\\/]~', $domainPath);
+
+        return $absolute ? $relative : base_path($relative);
     }
 
     // -------------------------------------------------------------------------

@@ -94,7 +94,9 @@ final class DataSanitizer
     {
         $key = strtolower($key);
         foreach ($sensitiveKeys as $s) {
-            if (str_contains($key, strtolower((string) $s))) {
+            $s = strtolower(trim((string) $s));
+            // Un '' în errors.sanitize (ex. dintr-un env gol) s-ar potrivi cu ORICE cheie și ar goli tot contextul.
+            if ($s !== '' && str_contains($key, $s)) {
                 return true;
             }
         }

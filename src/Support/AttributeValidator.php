@@ -47,6 +47,9 @@ final class AttributeValidator
                     $translated = __($key, [], $locale);
                     if ($translated === $key) {
                         $issues[] = ['level' => 'warning', 'class' => $class, 'message' => "#[TranslatedMessage('{$key}')] not found for locale [{$locale}]."];
+                    } elseif (! is_string($translated)) {
+                        // O cheie de grup întoarce un array: la runtime mesajul tradus e ignorat, tăcut.
+                        $issues[] = ['level' => 'warning', 'class' => $class, 'message' => "#[TranslatedMessage('{$key}')] resolves to a group of translations, not a string, for locale [{$locale}]."];
                     }
                 }
             }

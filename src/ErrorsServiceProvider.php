@@ -210,14 +210,69 @@ class ErrorsServiceProvider extends PackageServiceProvider
             CallableResolver::resolve($c[$key] ?? null, $key);   // aruncă dacă e class-string neinvokabil
         }
 
+        // ErrorManager sare tăcut peste clasele care nu implementează contractul: o greșeală de config ar dezactiva
+        // un renderer/reporter fără niciun semn. Verificăm aici, fără a instanția nimic.
         foreach ((array) ($c['contexts'] ?? []) as $detector => $renderer) {
-            if (! class_exists($detector) || ! class_exists($renderer)) {
-                throw new InvalidConfigurationException("errors.contexts: [{$detector} => {$renderer}] references a missing class.");
+            if (! class_exists((string) $detector) || ! is_string($renderer) || ! class_exists($renderer)) {
+                throw new InvalidConfigurationException("errors.contexts: [{$detector} => " . (is_string($renderer) ? $renderer : get_debug_type($renderer)) . '] references a missing class.');
+            }
+            if (! is_subclass_of((string) $detector, Contracts\ContextDetectorInterface::class)) {
+                throw new InvalidConfigurationException("errors.contexts: [{$detector}] must implement " . Contracts\ContextDetectorInterface::class . '.');
+            }
+            if (! is_subclass_of($renderer, Contracts\ExceptionRendererInterface::class)) {
+                throw new InvalidConfigurationException("errors.contexts: [{$renderer}] must implement " . Contracts\ExceptionRendererInterface::class . '.');
             }
         }
         foreach ((array) ($c['reporters'] ?? []) as $reporter) {
-            if (! class_exists($reporter)) {
-                throw new InvalidConfigurationException("errors.reporters: [{$reporter}] does not exist.");
+            if (! is_string($reporter) || ! class_exists($reporter)) {
+                throw new InvalidConfigurationException('errors.reporters: [' . (is_string($reporter) ? $reporter : get_debug_type($reporter)) . '] does not exist.');
+            }
+            if (! is_subclass_of($reporter, Contracts\ErrorReporterInterface::class)) {
+                throw new InvalidConfigurationException("errors.reporters: [{$reporter}] must implement " . Contracts\ErrorReporterInterface::class . '.');
+            }
+        }
+
+        $this->validateAuditConfiguration((array) ($c['audit'] ?? []));
+    }
+
+    /**
+     * errors.audit.enabled: sink-urile sunt construite leneș (la primul report), deci o greșeală ar ieși abia în calea
+     * de eroare — și fără sink, niciun rând de audit. Același set de reguli ca AuditSinkFactory, fără instanțiere.
+     *
+     * @param array<string, mixed> $audit
+     */
+    private function validateAuditConfiguration(array $audit): void
+    {
+        if (! ($audit['enabled'] ?? false)) {
+            return;
+        }
+
+        $names = array_values(array_filter((array) (($audit['sinks'] ?? []) ?: ($audit['sink'] ?? []))));
+        if ($names === []) {
+            throw new InvalidConfigurationException('errors.audit is enabled but no sink is configured (errors.audit.sink / errors.audit.sinks).');
+        }
+
+        foreach ($names as $name) {
+            if ($name === 'database') {
+                $connection = $audit['connection'] ?? null;
+                if ($connection !== null && $connection !== ''
+                    && ! array_key_exists((string) $connection, (array) $this->app->make(Repository::class)->get('database.connections', []))) {
+                    throw new InvalidConfigurationException("errors.audit.connection: [{$connection}] is not defined in database.connections.");
+                }
+                continue;
+            }
+            if ($name === 'log_channel') {
+                $channel = (string) ($audit['log_channel'] ?? 'audit');
+                // LogManager ar cădea TĂCUT pe emergency logger: rândurile de audit ar ajunge în laravel.log.
+                if (! array_key_exists($channel, (array) $this->app->make(Repository::class)->get('logging.channels', []))) {
+                    throw new InvalidConfigurationException("errors.audit.log_channel: [{$channel}] is not defined in logging.channels.");
+                }
+                continue;
+            }
+            if (! is_string($name) || ! class_exists($name) || ! is_subclass_of($name, Contracts\AuditSink::class)) {
+                throw new InvalidConfigurationException(
+                    'errors.audit: sink [' . (is_string($name) ? $name : get_debug_type($name)) . "] must be 'database', 'log_channel' or a class implementing " . Contracts\AuditSink::class . '.'
+                );
             }
         }
     }

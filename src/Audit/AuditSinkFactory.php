@@ -32,7 +32,10 @@ final class AuditSinkFactory
     private function resolve(mixed $name, array $audit): AuditSink
     {
         $sink = match ($name) {
-            'database'    => new DatabaseAuditSink((string) ($audit['table'] ?? 'error_audit_log')),
+            'database'    => new DatabaseAuditSink(
+                (string) ($audit['table'] ?? 'error_audit_log'),
+                isset($audit['connection']) && $audit['connection'] !== '' ? (string) $audit['connection'] : null,
+            ),
             'log_channel' => new LogChannelAuditSink((string) ($audit['log_channel'] ?? 'audit')),
             default       => is_string($name) && class_exists($name) ? $this->app->make($name) : null,
         };

@@ -87,11 +87,16 @@ final class HandlerSlots
             $ours = false;
         }
 
-        if ($ours && $this->cfg('error_id.enabled', true)) {
-            $response = $this->injectErrorId($response, $e);
-        }
-        if ($ours && ($retry = ExceptionInspector::retryAfter($e)) !== null && ! $response->headers->has('Retry-After')) {
-            $response->headers->set('Retry-After', (string) $retry);   // acoperă toate căile de randare, nu doar clasele mapate
+        // Același motiv: error_id și Retry-After sunt un bonus, răspunsul deja construit trebuie să plece oricum.
+        try {
+            if ($ours && $this->cfg('error_id.enabled', true)) {
+                $this->injectErrorId($response, $e);   // modifică răspunsul pe loc
+            }
+            if ($ours && ($retry = ExceptionInspector::retryAfter($e)) !== null && ! $response->headers->has('Retry-After')) {
+                $response->headers->set('Retry-After', (string) $retry);   // acoperă toate căile de randare, nu doar clasele mapate
+            }
+        } catch (Throwable $failure) {
+            CriticalLog::once('laravel-errors respond slot failed', $failure, ['for' => $e::class]);
         }
 
         $renderedByPackage = isset($this->rendered[$response]);

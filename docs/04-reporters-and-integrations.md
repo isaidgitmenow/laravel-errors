@@ -417,6 +417,7 @@ Enable auditing in `config/errors.php`:
     'enabled'     => true,
     'sink'        => 'database',     // 'database', 'log_channel' or a class implementing AuditSink
     'table'       => 'error_audit',  // used by the published migrations and the database sink
+    'connection'  => env('ERRORS_AUDIT_CONNECTION'),   // null = default connection; see below
     'log_channel' => 'audit',
     'sinks'       => [],             // optional multi-sink: ['database', 'log_channel']
 ],
@@ -429,6 +430,24 @@ php artisan migrate
 ```
 
 When `errors.audit.enabled` is `true`, the `AuditReporter` is automatically added to the reporter pipeline at boot.
+
+#### A dedicated audit connection
+
+The database sink writes through the default connection, like your application. When `report($e)` runs inside a transaction that is rolled back afterwards, the audit row is rolled back with it. On PostgreSQL, a transaction that has already failed rejects the insert. To keep every row, point `errors.audit.connection` at a separate connection. It can use the same database: a second connection has its own session, outside your transactions.
+
+```php
+// config/database.php
+'connections' => [
+    'mysql' => [/* ... */],
+    'audit' => [/* same settings as 'mysql' */],
+],
+```
+
+```dotenv
+ERRORS_AUDIT_CONNECTION=audit
+```
+
+The published migrations create the table on that connection. Migrations published before this option existed use the default connection; add the same `getConnection()` method to them, or create the table on the audit connection yourself. An `errors.audit.connection` missing from `database.connections` throws an `InvalidConfigurationException` at boot.
 
 ### Decorating with `#[Audit]`
 

@@ -9,8 +9,16 @@ use Isaidgitmenow\LaravelErrors\Contracts\AuditSink;
 
 final class DatabaseAuditSink implements AuditSink
 {
-    /** Tabela vine din errors.audit.table — aceeași valoare pe care o folosește migrarea publicată. */
-    public function __construct(private readonly string $table = 'error_audit_log') {}
+    /**
+     * Tabela vine din errors.audit.table — aceeași valoare pe care o folosește migrarea publicată.
+     * Conexiunea vine din errors.audit.connection (null = conexiunea default). O conexiune dedicată (chiar spre
+     * aceeași bază de date) are propria sesiune: rândul de audit nu se pierde când tranzacția aplicației, în care
+     * s-a apelat report($e), e anulată, și nu eșuează într-o tranzacție deja compromisă (PostgreSQL).
+     */
+    public function __construct(
+        private readonly string $table = 'error_audit_log',
+        private readonly ?string $connection = null,
+    ) {}
 
     public function write(AuditRecord $record): void
     {
@@ -35,7 +43,7 @@ final class DatabaseAuditSink implements AuditSink
             }
         }
 
-        DB::table($this->table)->insert($data);
+        DB::connection($this->connection)->table($this->table)->insert($data);
     }
 
     /** Dimensiunile din migrările publicate (string = 255, text = 65 535 bytes, retention = 32). */

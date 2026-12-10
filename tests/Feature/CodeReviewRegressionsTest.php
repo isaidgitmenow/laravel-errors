@@ -215,7 +215,7 @@ describe('UTF-8 safety', function () {
 
             return true;
         });
-        DB::shouldReceive('table')->with('cr_audit')->andReturn($builder);
+        DB::shouldReceive('connection')->with(null)->andReturn(Mockery::mock(['table' => $builder]));
 
         (new DatabaseAuditSink('cr_audit'))->write(new AuditRecord(
             errorId: 'id', exceptionClass: 'X', message: 'm', httpStatus: 500, errorCode: null,
@@ -325,7 +325,7 @@ describe('non-finite floats in the context', function () {
 
             return true;
         });
-        DB::shouldReceive('table')->with('cr_audit')->andReturn($builder);
+        DB::shouldReceive('connection')->with(null)->andReturn(Mockery::mock(['table' => $builder]));
 
         (new DatabaseAuditSink('cr_audit'))->write(new AuditRecord(
             errorId: 'id', exceptionClass: 'X', message: 'm', httpStatus: 500, errorCode: null,
@@ -398,7 +398,7 @@ describe('DatabaseAuditSink column limits', function () {
 
             return true;
         });
-        DB::shouldReceive('table')->with('cr_audit')->andReturn($builder);
+        DB::shouldReceive('connection')->with(null)->andReturn(Mockery::mock(['table' => $builder]));
 
         (new DatabaseAuditSink('cr_audit'))->write(new AuditRecord(
             errorId: 'id', exceptionClass: 'X', message: "bad \xC8 byte", httpStatus: 500, errorCode: null,

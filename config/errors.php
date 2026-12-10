@@ -285,6 +285,9 @@ return [
         'enabled' => false,
         'sink'    => 'database',
         'table'   => 'error_audit',
+        // null = the default connection. A dedicated connection (it may point at the same database) keeps audit rows
+        // when the transaction in which report($e) was called is rolled back. Used by the database sink and the migrations.
+        'connection' => env('ERRORS_AUDIT_CONNECTION'),
         'log_channel' => 'audit',
         'sinks'   => [],    // ['database', 'log_channel']
     ],
