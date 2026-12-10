@@ -84,6 +84,18 @@ The `ExceptionInspector` utilizes PHP Reflection via `AttributeCache` to recursi
   The package's own failure log. When something inside the package fails (a reporter throws, a cache store is down, an invalid attribute is found at runtime), it writes a `critical` line to the default log channel, rate-limited to once per minute per failure, and never throws itself. The rate limit uses your cache store; when that store is down, it falls back to an in-process limit, so the failure is still logged. Failures of the package are never silently swallowed.
 - **`HandlerSlots`**
   A container singleton holding the two callback slots you can register: `LaravelErrors::respond()` (adjust the final response) and `LaravelErrors::renderJsonWhen()` (decide whether a request gets JSON). Replaces static callback closures to ensure testing isolation and container compatibility.
+
+  > **Use `LaravelErrors::respond()` / `LaravelErrors::renderJsonWhen()`, not `$exceptions->respond()` / `$exceptions->shouldRenderJsonWhen()`.** Laravel keeps a single callback for each of these: `ErrorHandler::handle()` takes the respond slot (and the JSON slot when `integrate_with_laravel.json_decision` is on), and a call registered on `$exceptions` **after** it silently replaces the package's slot. The responses still render, but the `X-Error-Id` header and the `error_id` payload key, the `Retry-After` header for `#[RetryAfter]`, the `ExceptionRendered` event for responses Laravel rendered, and your own `LaravelErrors::respond()` callbacks are all lost. A call registered **before** `handle()` is the one that gets replaced. This includes the `respond()` hook that the Inertia docs suggest for error pages:
+  >
+  > ```php
+  > ->withExceptions(function (Exceptions $exceptions) {
+  >     ErrorHandler::handle($exceptions);
+  >
+  >     LaravelErrors::respond(function (Response $response, Throwable $e, Request $request) {
+  >         // ... instead of $exceptions->respond(...)
+  >     });
+  > })
+  > ```
 - **`Masker`**
   Masks a single value with one of the `#[Sensitive]` masks (`full`, `first_last`, `last4`, `email`, `hash`, `length`).
 - **`DataSanitizer`**

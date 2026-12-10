@@ -37,7 +37,10 @@ final class ExceptionHook extends ComponentHook
             return;                                  // ValidationException etc. → Livewire le tratează nativ
         }
         if (config('errors.respect_debug_mode', true) && app()->hasDebugModeEnabled()) {
-            return;                                  // dezvoltatorul vrea Ignition în modal
+            // Debug: excepția nu e oprită aici, ca dezvoltatorul să vadă mesajul brut și raportul Laravel complet.
+            // NU apare Ignition: LivewireDetector e InteractiveContextDetector, deci ErrorManager păstrează controlul
+            // și LivewireRenderer întoarce payload-ul JSON (docs/03-renderers.md, livewire_mode 'hook').
+            return;
         }
         if (! $inAction) {
             return;                                  // mount/hydrate/render: lăsăm să propage → Handler raportează + fallback JSON

@@ -15,6 +15,7 @@ use Isaidgitmenow\LaravelErrors\Events\ExceptionRendered;
 use Isaidgitmenow\LaravelErrors\ExceptionInspector;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
+use WeakMap;
 
 /**
  * Handler::respondUsing() și Handler::shouldRenderJsonWhen() sunt câte UN slot: ultimul apel câștigă, tăcut.
@@ -28,11 +29,22 @@ final class HandlerSlots
     /** @var list<Closure(Request, Throwable): ?bool> */
     private array $json = [];
 
+    /**
+     * Răspunsurile construite de ErrorManager::render(), care a emis deja ExceptionRendered. WeakMap, nu un header:
+     * un respond() al aplicației înregistrat după ErrorHandler::handle() înlocuiește slotul, iar un header-marker
+     * n-ar mai fi eliminat și ar ajunge la client.
+     *
+     * @var WeakMap<Response, true>
+     */
+    private WeakMap $rendered;
+
     /** Config prin Repository (citire lazy — F-21: testele fac config()->set() după ce Handler-ul e rezolvat). */
     public function __construct(
         private readonly Repository $config,
         private readonly Dispatcher $events,
-    ) {}
+    ) {
+        $this->rendered = new WeakMap();
+    }
 
     private function cfg(string $key, mixed $default = null): mixed
     {
@@ -58,8 +70,11 @@ final class HandlerSlots
         $this->json[] = $callback;
     }
 
-    /** Marker intern pus de ErrorManager::render() pe răspunsurile proprii, ca să nu emitem ExceptionRendered de două ori. */
-    public const RENDERED_HEADER = 'X-Laravel-Errors-Rendered';
+    /** Apelat de ErrorManager::render() pe răspunsurile proprii, ca să nu emitem ExceptionRendered de două ori. */
+    public function markRendered(Response $response): void
+    {
+        $this->rendered[$response] = true;
+    }
 
     public function runRespond(Response $response, Throwable $e, Request $request): Response
     {
@@ -79,7 +94,10 @@ final class HandlerSlots
             $response->headers->set('Retry-After', (string) $retry);   // acoperă toate căile de randare, nu doar clasele mapate
         }
 
-        if ($ours && ! $response->headers->has(self::RENDERED_HEADER)) {
+        $renderedByPackage = isset($this->rendered[$response]);
+        unset($this->rendered[$response]);
+
+        if ($ours && ! $renderedByPackage) {
             // Laravel a randat (renderele noastre au întors null / n-au fost atinse): emitem noi evenimentul.
             $this->dispatch(new ExceptionRendered(
                 exception: ExceptionInspector::subject($e),
@@ -89,7 +107,6 @@ final class HandlerSlots
                 context:   'laravel',
             ));
         }
-        $response->headers->remove(self::RENDERED_HEADER);
 
         foreach ($this->respond as $cb) {
             $response = $cb($response, $e, $request) ?? $response;

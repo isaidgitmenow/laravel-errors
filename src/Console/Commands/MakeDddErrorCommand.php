@@ -57,7 +57,7 @@ class MakeDddErrorCommand extends Command
                             {--type= : The error type archetype: "simple" (4xx + DontReport) or "monitored" (5xx + ReportTo + RateLimit + Context)}
                             {--http=500 : The HTTP status code for #[HttpCode]}
                             {--report= : The reporting channel(s) for #[ReportTo], comma-separated}
-                            {--env= : Restrict #[ReportTo] to these environments, comma-separated}
+                            {--report-env= : Restrict #[ReportTo] to these environments, comma-separated (not --env, which is the global Artisan option)}
                             {--dont-report : Explicitly add #[DontReport] attribute}';
 
     protected $description = 'Generate a new decorated exception class inside a DDD domain module';
@@ -98,7 +98,7 @@ class MakeDddErrorCommand extends Command
             $isMonitored  = $type === 'monitored';
 
             $channels = $this->option('report') ? $this->validatedList((string) $this->option('report'), 'report channel') : [];
-            $envs     = $this->option('env') ? $this->validatedList((string) $this->option('env'), 'environment') : [];
+            $envs     = $this->option('report-env') ? $this->validatedList((string) $this->option('report-env'), 'environment') : [];
         } catch (\InvalidArgumentException $ex) {
             $this->components->error($ex->getMessage());
             return self::FAILURE;
@@ -127,6 +127,8 @@ class MakeDddErrorCommand extends Command
             $this->components->error($ex->getMessage());
             return self::FAILURE;
         }
+
+        $this->warnAboutGlobalEnvOption();
 
         $this->files->ensureDirectoryExists(dirname($targetPath));
         $this->files->put(

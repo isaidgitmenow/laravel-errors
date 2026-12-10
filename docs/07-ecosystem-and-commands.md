@@ -121,19 +121,19 @@ php artisan make:error PaymentFailed --http=402
 php artisan make:error PaymentFailed --http=402 --report=slack
 
 # Full: HTTP code + multi-channel + environment restriction
-php artisan make:error PaymentFailed --http=402 --report=slack,emergency_file --env=production
+php artisan make:error PaymentFailed --http=402 --report=slack,emergency_file --report-env=production
 ```
 
 The command places the generated file in `app/Exceptions/` (respecting sub-namespacing):
 
 ```bash
 # Creates app/Exceptions/Payments/PaymentFailed.php
-php artisan make:error Payments/PaymentFailed --http=402 --report=slack --env=production
+php artisan make:error Payments/PaymentFailed --http=402 --report=slack --report-env=production
 ```
 
 ### Generated Output
 
-Running `php artisan make:error PaymentFailed --http=402 --report=slack --env=production` generates:
+Running `php artisan make:error PaymentFailed --http=402 --report=slack --report-env=production` generates:
 
 ```php
 <?php
@@ -185,7 +185,7 @@ You can decide the error archetype directly using the `--type` option:
 php artisan make:error ActionRejected --type=simple --http=400
 
 # 2. Monitored System Error (5xx, #[ReportTo], #[RateLimit], #[WithContext], receives error object $previous)
-php artisan make:error OperationFailed --type=monitored --report=slack --env=production
+php artisan make:error OperationFailed --type=monitored --report=slack --report-env=production
 ```
 
 ### Options Reference
@@ -196,7 +196,7 @@ php artisan make:error OperationFailed --type=monitored --report=slack --env=pro
 | `--type` | *(none)* | Error archetype: `"simple"` (adds `#[DontReport]`, defaults to 400) or `"monitored"` (always adds `#[HttpCode]`, plus `#[RateLimit]`, `#[WithContext(['entityId'])]` and a constructor with `$previous`) |
 | `--http` | `500` | HTTP status code for `#[HttpCode]` (400–599). With the default 500 the attribute is omitted, except for `--type=monitored`. Defaults to 400 when `--type=simple` without explicit `--http`. |
 | `--report` | *(none)* | Comma-separated channel name(s). Adds `#[ReportTo]`. Omitted if not specified. |
-| `--env` | *(none)* | Comma-separated environment name(s). Adds the `environments:` argument to `#[ReportTo]`. Only used together with `--report`. |
+| `--report-env` | *(none)* | Comma-separated environment name(s). Adds the `environments:` argument to `#[ReportTo]`. Only used together with `--report`. Not `--env`: that is the global Artisan option, which switches the environment (APP_ENV, `.env.{env}`) the command itself runs in. |
 | `--dont-report` | `false` | Explicitly adds the `#[DontReport]` attribute. |
 
 ### Custom Stubs
@@ -243,7 +243,7 @@ php artisan ddd:error PaymentFailed --domain=Invoicing
 Just like the standard `make:error` command, `ddd:error` supports all dynamic attributes to scaffold your exception in one line:
 
 ```bash
-php artisan ddd:error Invoicing:PaymentFailed --http=402 --report=slack,pagerduty --env=production
+php artisan ddd:error Invoicing:PaymentFailed --http=402 --report=slack,pagerduty --report-env=production
 ```
 
 This will generate a fully decorated domain exception:

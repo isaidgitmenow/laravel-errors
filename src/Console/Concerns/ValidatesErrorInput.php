@@ -79,6 +79,20 @@ trait ValidatesErrorInput
         return $items;
     }
 
+    /**
+     * `--env` e opțiunea globală Artisan: Laravel o citește la bootstrap (APP_ENV, .env.{env}), deci comanda a rulat
+     * deja în acel mediu și valoarea nu ajunge în #[ReportTo]. Utilizarea veche (`--report=slack --env=production`)
+     * primește un avertisment, nu o eroare: `--env` rămâne legitim pentru alegerea mediului.
+     */
+    private function warnAboutGlobalEnvOption(): void
+    {
+        if ($this->option('report') && ! $this->option('report-env') && $this->input->hasParameterOption('--env')) {
+            $this->components->warn(
+                '--env is the global Artisan option (it selects the environment this command runs in) and is not added to #[ReportTo]. Use --report-env instead.'
+            );
+        }
+    }
+
     /** Normalizare lexicală (fără filesystem) + containment. Apelată ÎNAINTE de ensureDirectoryExists(). */
     private function assertWithinBase(string $target, string $base): void
     {

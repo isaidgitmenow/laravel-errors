@@ -157,7 +157,7 @@ final class ErrorManager implements ErrorManagerInterface
                         }
                     }
                 }
-                $response->headers->set(HandlerSlots::RENDERED_HEADER, '1');   // HandlerSlots îl consumă și îl elimină
+                app(HandlerSlots::class)->markRendered($response);   // runRespond() nu mai emite ExceptionRendered
                 $this->dispatch(new ExceptionRendered(
                     exception: ExceptionInspector::subject($e),
                     errorId:   ErrorIdentity::for($e),

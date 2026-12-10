@@ -38,7 +38,7 @@ Exception design starts with one decision:
 - **Decision:** A server error occurred or you caught a failure from an external SDK/database (`catch (\Throwable $e)`). You need to **pass that error object forward** (`$previous: $e`), attach **debug context**, mask secrets with `#[Sensitive]`, and alert Slack/Sentry.
 - **Generate Command:**
   ```bash
-  php artisan make:error OperationFailed --type=monitored --report=slack --env=production
+  php artisan make:error OperationFailed --type=monitored --report=slack --report-env=production
   ```
 - **Generated Skeleton:**
   ```php

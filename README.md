@@ -88,6 +88,9 @@ return Application::configure(basePath: dirname(__DIR__))
     })->create();
 ```
 
+> [!WARNING]
+> Register response hooks with `LaravelErrors::respond()`, not `$exceptions->respond()`. Laravel keeps only one `respond()` callback. Called after `ErrorHandler::handle()`, `$exceptions->respond()` replaces the package's callback, so responses lose the `error_id` and `Retry-After`. See [HandlerSlots](docs/01-core-architecture-and-api.md).
+
 > [!IMPORTANT]
 > `#[ReportTo]` channel routing (Slack, dedicated log files...) is done by `LogReporter`, which is **not** enabled by default. Add it to `errors.reporters` in the published config when you use `#[ReportTo]`:
 >
@@ -186,7 +189,7 @@ throw new ActionRejected('The requested action could not be completed.');
 
 **1. Run the command:**
 ```bash
-php artisan make:error OperationFailed --type=monitored --report=slack --env=production
+php artisan make:error OperationFailed --type=monitored --report=slack --report-env=production
 ```
 
 **2. What it generates (`app/Exceptions/OperationFailed.php`):**

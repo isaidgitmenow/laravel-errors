@@ -52,11 +52,10 @@ final class MessageResolver
         $key    = "{$prefix}.{$statusCode}";
         $params = ($config['error_id']['in_message'] ?? true) ? ['error_id' => ErrorIdentity::for($e)] : [];
 
-        foreach ([$key, "laravel-errors::http.{$statusCode}"] as $candidate) {   // ale aplicației, apoi ale pachetului
-            $translated = trans($candidate, $params);
-            if (is_string($translated) && $translated !== $candidate) {
-                return $translated;
-            }
+        // Traducerea aplicației ({prefix}.{status}), apoi textul statusului. Pachetul nu livrează traduceri proprii.
+        $translated = trans($key, $params);
+        if (is_string($translated) && $translated !== $key) {
+            return $translated;
         }
 
         $text = Response::$statusTexts[$statusCode] ?? 'Server Error';

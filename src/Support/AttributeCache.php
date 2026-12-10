@@ -16,7 +16,7 @@ use Isaidgitmenow\LaravelErrors\Exceptions\InvalidConfigurationException;
  *                 pentru HTTP și procesele long-running (queue:work, horizon, schedule:work, octane...).
  *                 Comenzile de mentenanță a cache-ului (errors:cache, optimize...) primesc []; orice altă comandă
  *                 artisan (migrate, tinker, storage:link...) scanează, ca deploy-ul să nu se oprească.
- * Non-producție:  scanare la boot, memoizată în cache-ul default pe max(filemtime) al căilor scanate și al
+ * Non-producție:  scanare la boot, memoizată în cache-ul default pe amprenta fișierelor scanate (cale + mtime) și pe mtime-ul
  *                 claselor părinte (modelul DiscoverEvents din Laravel; nu scriem în bootstrap/cache automat).
  * Orice clasă necunoscută (vendor): reflecție directă prin AttributeReader, memoizată per proces.
  */
@@ -146,10 +146,10 @@ final class AttributeCache
     /** @return array<class-string, array<string, mixed>> */
     private function scan(): array
     {
-        // non-producție: scanare memoizată pe mtime; dacă store-ul e picat, scanăm nememoizat — nu murim în calea de eroare.
+        // non-producție: scanare memoizată pe amprenta fișierelor; dacă store-ul e picat, scanăm nememoizat — nu murim în calea de eroare.
         // Atributele se moștenesc, deci și clasele părinte din AFARA scan_paths invalidează memo-ul (ancestors).
         $paths = $this->scanner->resolvePaths((array) ($this->config['scan_paths'] ?? []));
-        $key   = 'laravel-errors:scan:' . md5(implode('|', $paths) . ':' . $this->scanner->latestMtime($paths));
+        $key   = 'laravel-errors:scan:' . $this->scanner->fingerprint($paths);
 
         try {
             $memo = $this->store->get($key);

@@ -38,15 +38,20 @@ final class AttributeScanner
         return array_values(array_unique($paths));
     }
 
-    /** @param list<string> $paths */
-    public function latestMtime(array $paths): int
+    /**
+     * Amprenta căilor scanate: fiecare fișier (cale + mtime). Un max(mtime) nu se schimbă la ștergerea sau
+     * redenumirea unui fișier, nici la adăugarea unuia cu mtime vechi (cp -p, arhive) — memo-ul ar rămâne stale.
+     *
+     * @param list<string> $paths
+     */
+    public function fingerprint(array $paths): string
     {
-        $max = 0;
+        $parts = $paths;
         foreach ($this->files($paths) as $file) {
-            $max = max($max, $file->getMTime());
+            $parts[] = $file->getPathname() . ':' . $file->getMTime();
         }
 
-        return $max;
+        return md5(implode('|', $parts));
     }
 
     /**

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Isaidgitmenow\LaravelErrors\Console\Commands;
 
 use Illuminate\Console\Command;
+use Illuminate\Filesystem\Filesystem;
 use Isaidgitmenow\LaravelErrors\Support\AttributeCache;
 use Isaidgitmenow\LaravelErrors\Support\AttributeScanner;
 use Isaidgitmenow\LaravelErrors\Support\AttributeValidator;
@@ -14,7 +15,7 @@ final class CacheErrorsCommand extends Command
     protected $signature = 'errors:cache';
     protected $description = 'Scan exception classes and cache attribute data for production.';
 
-    public function handle(AttributeScanner $scanner, AttributeValidator $validator): int
+    public function handle(AttributeScanner $scanner, AttributeValidator $validator, Filesystem $files): int
     {
         $paths   = $scanner->resolvePaths((array) config('errors.scan_paths', []));
         $classes = $scanner->scan($paths);
@@ -44,10 +45,13 @@ final class CacheErrorsCommand extends Command
         }
 
         $payload = var_export(['version' => AttributeCache::VERSION, 'classes' => $classes], true);
-        $result  = file_put_contents($file, '<?php return ' . $payload . ';' . PHP_EOL);
 
-        if ($result === false) {
-            $this->components->error("Failed to write cache file: {$file}");
+        // Atomic (fișier temporar + rename): un request/worker care face `require` în timpul deploy-ului nu are voie
+        // să citească un fișier scris pe jumătate (ParseError la boot).
+        try {
+            $files->replace($file, '<?php return ' . $payload . ';' . PHP_EOL);
+        } catch (\Throwable $failure) {
+            $this->components->error("Failed to write cache file: {$file} ({$failure->getMessage()})");
             return self::FAILURE;
         }
 

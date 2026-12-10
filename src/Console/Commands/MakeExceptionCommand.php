@@ -16,7 +16,7 @@ use Isaidgitmenow\LaravelErrors\Console\Concerns\ValidatesErrorInput;
  * Usage:
  *   php artisan make:error PaymentFailed
  *   php artisan make:error PaymentFailed --http=402
- *   php artisan make:error PaymentFailed --http=402 --report=slack --env=production
+ *   php artisan make:error PaymentFailed --http=402 --report=slack --report-env=production
  */
 class MakeExceptionCommand extends Command
 {
@@ -28,7 +28,7 @@ class MakeExceptionCommand extends Command
                             {--type= : The error type archetype: "simple" (4xx + DontReport) or "monitored" (5xx + ReportTo + RateLimit + Context)}
                             {--http=500 : The HTTP status code for #[HttpCode]}
                             {--report= : The reporting channel(s) for #[ReportTo], comma-separated}
-                            {--env= : Restrict #[ReportTo] to these environments, comma-separated}
+                            {--report-env= : Restrict #[ReportTo] to these environments, comma-separated (not --env, which is the global Artisan option)}
                             {--dont-report : Explicitly add #[DontReport] attribute}';
 
     protected $description = 'Generate a new decorated exception class with Laravel-Errors attributes';
@@ -56,7 +56,7 @@ class MakeExceptionCommand extends Command
 
             // N-07: Validate --report AND --env, not just --report
             $channels = $this->option('report') ? $this->validatedList((string) $this->option('report'), 'report channel') : [];
-            $envs     = $this->option('env') ? $this->validatedList((string) $this->option('env'), 'environment') : [];
+            $envs     = $this->option('report-env') ? $this->validatedList((string) $this->option('report-env'), 'environment') : [];
 
             [$namespace, $class] = $this->resolveNamespaceAndClass($name);
             $targetPath = $this->resolveTargetPath($namespace, $class);
@@ -70,6 +70,8 @@ class MakeExceptionCommand extends Command
             $this->components->error("Exception [{$class}] already exists.");
             return self::FAILURE;
         }
+
+        $this->warnAboutGlobalEnvOption();
 
         $this->files->ensureDirectoryExists(dirname($targetPath));    // ABIA ACUM atingem discul
         $this->files->put(

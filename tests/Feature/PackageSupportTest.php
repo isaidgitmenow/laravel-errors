@@ -455,7 +455,7 @@ describe('AttributeCache resilience', function () {
 
         $make()->all();
         $scanner = new AttributeScanner(new AttributeReader());
-        $key     = 'laravel-errors:scan:' . md5(implode('|', $scanner->resolvePaths($paths)) . ':' . $scanner->latestMtime($scanner->resolvePaths($paths)));
+        $key     = 'laravel-errors:scan:' . $scanner->fingerprint($scanner->resolvePaths($paths));
 
         expect(Cache::get($key))->toHaveKeys(['classes', 'ancestors'])
             ->and($make()->all())->toBe(Cache::get($key)['classes']);

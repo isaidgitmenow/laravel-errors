@@ -63,16 +63,17 @@ describe('HandlerSlots', function () {
         expect($slots->shouldRenderJson($request, $e))->toBeFalse(); // Not null because it was explicitly false
     });
 
-    it('clears RENDERED_HEADER from response in runRespond', function () {
-        $slots = app(HandlerSlots::class);
-        $response = new Response();
-        $response->headers->set(HandlerSlots::RENDERED_HEADER, '1');
-        
-        $e = new RuntimeException();
+    it('emits ExceptionRendered in runRespond only for responses the package did not render', function () {
+        \Illuminate\Support\Facades\Event::fake([\Isaidgitmenow\LaravelErrors\Events\ExceptionRendered::class]);
+        $slots   = app(HandlerSlots::class);
         $request = Request::create('/test');
 
-        $result = $slots->runRespond($response, $e, $request);
-        
-        expect($result->headers->has(HandlerSlots::RENDERED_HEADER))->toBeFalse();
+        $ours = new Response();
+        $slots->markRendered($ours);
+        $slots->runRespond($ours, new RuntimeException(), $request);
+        \Illuminate\Support\Facades\Event::assertNotDispatched(\Isaidgitmenow\LaravelErrors\Events\ExceptionRendered::class);
+
+        $slots->runRespond(new Response(), new RuntimeException(), $request);
+        \Illuminate\Support\Facades\Event::assertDispatchedTimes(\Isaidgitmenow\LaravelErrors\Events\ExceptionRendered::class, 1);
     });
 });

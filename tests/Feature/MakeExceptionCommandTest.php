@@ -93,7 +93,7 @@ describe('make:error', function () {
         $this->artisan('make:error', [
             'name'     => 'CriticalError',
             '--report' => 'slack,sentry',
-            '--env'    => 'prod,staging'
+            '--report-env' => 'prod,staging',
         ])->assertSuccessful();
 
         $contents = file_get_contents($targetPath);

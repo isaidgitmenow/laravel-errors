@@ -257,9 +257,18 @@ final class ExceptionInspector
             $replace[$placeholder] = self::paramValue($origin, $source);
         }
 
-        $translated = isset($def['choice'])
-            ? trans_choice($def['key'], (int) self::paramValue($origin, $def['choice']), $replace)
-            : trans($def['key'], $replace);
+        // Translator-ul aruncă TypeError pentru un parametru array/obiect ne-Stringable. Rulăm și în
+        // Handler::mapException() și în renderere: un mesaj tradus eșuat nu are voie să piardă #[HttpCode]
+        // (maparea ar cădea pe excepția nemapată → 500). Fără traducere, MessageResolver aplică regulile obișnuite.
+        try {
+            $translated = isset($def['choice'])
+                ? trans_choice($def['key'], (int) self::paramValue($origin, $def['choice']), $replace)
+                : trans($def['key'], $replace);
+        } catch (Throwable $failure) {
+            CriticalLog::once('laravel-errors #[TranslatedMessage] failed', $failure, ['for' => $origin::class, 'key' => $def['key']]);
+
+            return null;
+        }
 
         if (! is_string($translated) || $translated === $def['key']) {
             return null;
