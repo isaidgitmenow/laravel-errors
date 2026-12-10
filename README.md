@@ -407,6 +407,12 @@ This release fixes several behaviours that did not match the documentation. Most
 - **`#[LogAs]` and the levels derived from `#[HttpCode]` work without `errors:cache`.** In production without the cache file (and with every `integrate_with_laravel` flag off) the level is registered when the exception is first reported.
 - **The `error_id` is added only to JSON objects.** A response whose top-level payload is a list keeps its shape and gets only the `X-Error-Id` header.
 - **`errors:doctor`'s `pass_through` warning is accurate.** It lists `#[DontReport]` when `integrate_with_laravel.dont_report` is off, and `#[RateLimit]` as ignored only outside production (or everywhere when `native_throttle` is off).
+- **`make:error` and `ddd:error` take `--report-env` instead of `--env`.** `--env` is the global Artisan option: Laravel read it at bootstrap, so the generator ran under that `APP_ENV` (and `.env.{env}`). Rename `--env=production` to `--report-env=production` in your scripts. `--env` together with `--report` now prints a warning.
+- **Register response hooks with `LaravelErrors::respond()`.** `$exceptions->respond()` called after `ErrorHandler::handle()` replaces the package's slot. Responses then lose the `error_id` and `Retry-After`. The internal marker header (`X-Laravel-Errors-Rendered`) no longer leaks to clients in that case.
+- **A `#[TranslatedMessage]` whose translation throws keeps the declared status.** An array parameter, for example, used to turn a `#[HttpCode(402)]` exception into a 500. The failure is now logged once, and the message falls back to the usual rules.
+- **`errors:cache` writes `bootstrap/cache/errors.php` atomically**, so a request during deploy never reads a half-written file.
+- **Outside production, deleting, renaming or copying an exception file refreshes the attribute scan.** Before, the memoized scan could keep a deleted class.
+- **The generic message no longer looks up `laravel-errors::http.{status}`.** The package never shipped those translations. The lookup order is your `{fallback_message_prefix}.{status}`, then the HTTP status text.
 
 ---
 ## 🧪 Testing

@@ -84,7 +84,7 @@ trait BuildsErrorStubs
     /**
      * Build the PHP 8 Attribute annotations for the class.
      * N-07: Uses var_export() for channel/env values instead of string concatenation
-     * to prevent PHP injection through crafted --env values.
+     * to prevent PHP injection through crafted --report / --report-env values.
      *
      * @param list<string> $channels
      * @param list<string> $envs

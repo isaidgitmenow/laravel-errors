@@ -54,7 +54,7 @@ class MakeExceptionCommand extends Command
             $dontReport   = (bool) $this->option('dont-report') || $type === 'simple';
             $isMonitored  = $type === 'monitored';
 
-            // N-07: Validate --report AND --env, not just --report
+            // N-07: Validate --report AND --report-env, not just --report
             $channels = $this->option('report') ? $this->validatedList((string) $this->option('report'), 'report channel') : [];
             $envs     = $this->option('report-env') ? $this->validatedList((string) $this->option('report-env'), 'environment') : [];
 
